@@ -294,28 +294,28 @@ func TestBackup_ReportsEveryWriteError(t *testing.T) {
 				INSERT INTO samples (gid, message) VALUES ('gr1', 'first'), ('gr1', 'second')`)
 			require.NoError(t, err)
 
-			total := &limitedWriter{limit: -1}
+			total := &failingWriter{}
 			require.NoError(t, tt.backup(db, total))
 			require.Positive(t, total.writes)
 
-			for n := range total.writes {
-				err := tt.backup(db, &limitedWriter{limit: n, err: errWrite})
-				require.ErrorIs(t, err, errWrite, "write %d of %d", n+1, total.writes)
+			for n := 1; n <= total.writes; n++ {
+				err := tt.backup(db, &failingWriter{failAt: n, err: errWrite})
+				require.ErrorIs(t, err, errWrite, "write %d of %d", n, total.writes)
 			}
 		})
 	}
 }
 
-type limitedWriter struct {
-	limit, writes int
-	err           error
+type failingWriter struct {
+	failAt, writes int
+	err            error
 }
 
-func (w *limitedWriter) Write(p []byte) (int, error) {
-	if w.limit >= 0 && w.writes >= w.limit {
+func (w *failingWriter) Write(p []byte) (int, error) {
+	w.writes++
+	if w.writes == w.failAt {
 		return 0, w.err
 	}
-	w.writes++
 	return len(p), nil
 }
 

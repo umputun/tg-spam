@@ -120,7 +120,7 @@ func (a *admin) ReportUserBan(banUserStr string, user bot.User, cause string) {
 
 // MsgHandler handles messages received on admin chat. this is usually forwarded spam failed
 // to be detected by the bot. we need to update spam filter with this message and ban the user.
-// training mode skips the ban but still deletes the message when the locator finds it; dry mode does neither.
+// training mode skips the ban but still deletes the message when the locator finds it in the primary chat; dry mode does neither.
 // if the locator lookup fails but ForwardOrigin provides the original sender's user ID,
 // a degraded fallback path is used (see msgHandlerFallback), which cannot delete the original message.
 func (a *admin) MsgHandler(update tbapi.Update) error {

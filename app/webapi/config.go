@@ -268,7 +268,8 @@ func normalizeLuaEnabledPlugins(selected, available []string) []string {
 
 // updateSettingsFromForm updates settings from the values of the settings page form. An unchecked checkbox
 // is not submitted, so an omitted one reads as off unless its handling below is gated on presence. Omitting
-// casEnabled clears CAS.API, omitting startupMessageEnabled clears Message.Startup.
+// casEnabled clears CAS.API, omitting startupMessageEnabled clears Message.Startup. Omitting luaEnabledPlugins
+// selects no plugin, which enables all available ones when Lua plugins are on.
 func updateSettingsFromForm(settings *config.Settings, r *http.Request) {
 	// general settings
 	if val := r.FormValue("primaryGroup"); val != "" {
