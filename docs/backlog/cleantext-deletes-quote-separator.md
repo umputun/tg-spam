@@ -3,26 +3,28 @@ worth: maybe
 where: lib/tgspam/detector.go:cleanText
 added: 2026-09-21
 ---
-# cleanText deletes the quote separator instead of replacing it
+# cleanText joins adjacent words across line breaks
 
-`cleanText` skips every `unicode.Cc` and `unicode.Cf` rune with no replacement, and LF is in `Cc`. So the
-newline that `SpamFilter.OnMessage` inserts between a post and its quoted or replied-to text is removed
-rather than turned into a space, and the two run together with no boundary. Verified by running the
-function: `"Спасибо!\nЗАКРЫТЫЙ КАНАЛ, вход тут"` comes out as `"Спасибо!ЗАКРЫТЫЙ КАНАЛ, вход тут"`, with
-`Спасибо!ЗАКРЫТЫЙ` glued into one token.
+`cleanText` skips every `unicode.Cc` and `unicode.Cf` rune with no replacement, and LF, CR and TAB are in
+`Cc`. Removing LF or CR can join adjacent words: `"пишите в\nличку"` becomes
+`"пишите вличку"` and the stop phrase `в личку` misses it. The newline `SpamFilter.OnMessage` puts between a
+post and its quoted or replied-to text is one case. Stop words, similarity, the classifier and all three LLM
+providers see the fused form, while `UpdateSpam`/`UpdateHam` store samples with LF replaced by a space, so
+training and checking tokenize differently.
 
-Every consumer of `cleanMsg` sees the fused form today: the OpenAI and Gemini checkers, similarity, and
-the classifier. For the LLM providers it removes the boundary a model would use to tell what the sender
-wrote from what he quoted. For the classifier and similarity, `tokenize` splits on whitespace
-(`strings.FieldsSeq`), so a fused pair is one token and can differ from the whitespace-separated form the
-samples were built from.
+Replay of radio-t production messages from 2026-11-14 to 2026-12-01: 2,880 distinct texts through `transform`
+and `SpamFilter.OnMessage`, production thresholds, only samples stored before 2026-11-14. Every user was
+checked whether approved or not; the 2,406 approved-user messages stand in for ham. All 23 verdict flips
+were read.
 
-Surfaced while verifying `docs/plans/20260921-jev-provider.md`, where it matters twice: the jev evaluation
-fed the two joined by a newline, so its numbers do not transfer to the fused form the shipped code sends,
-and any holdout must run on the fused form to be faithful.
+- A, every LF, CR and TAB becomes a space: 10 more spam posts flagged, 11 new ham flags, 2 ham flags cleared.
+  The ham flips are mostly replies, where the parent text is appended.
+- B, only the sender's own text gets spaces, the appended quote is cleaned as today: the same 10, 1 new ham
+  flag.
 
-`maybe` rather than `later` because the fix is one character and the design call is not: replacing the
-newline with a space changes what every content check sees, so it needs its own before-and-after on the
-classifier and similarity rather than riding along with a provider change. A paired comparison on
-identical rows is the only thing that isolates the separator — a fresh run would confound it with new
-traffic and labels.
+Jev, duplicates, Lua and CAS were not replayed. Production had caught all 10 through Jev, so they are no gain
+there, and Jev's input changes too. A new ham flag can become a ban unless an approval or a veto clears it;
+non-veto Jev is not asked once the base checks flag spam. Installs without an LLM may gain, with no measured
+false-ban rate. A changes both the join
+and the whitespace inside the quote, so the replay does not say which of the two causes the reply flips.
+Revisiting this needs a replay with Jev, and one that isolates the separator.
