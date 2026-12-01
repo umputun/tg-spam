@@ -1349,6 +1349,7 @@ func TestLoadConfigFromDB_OmittedZeroAwareKeysGetDefaults(t *testing.T) {
 	type want struct {
 		links, mentions, emoji, first, rate, backups, minLen int
 		minProb, similarity                                  float64
+		casAPI                                               string
 	}
 	tests := []struct {
 		name string
@@ -1356,8 +1357,13 @@ func TestLoadConfigFromDB_OmittedZeroAwareKeysGetDefaults(t *testing.T) {
 		want want
 	}{
 		{name: "omitted keys take defaults", blob: `{"telegram":{"token":"123:abc","group":"-100123"},"dry":false}`,
-			want: want{links: -1, mentions: -1, emoji: 2, first: 1, rate: 10, backups: 10, minLen: 50, minProb: 50, similarity: 0.5}},
-		{name: "explicit zeros survive", blob: `{"meta":{"links_limit":0},"max_emoji":0,"report":{"rate_limit":0},"min_msg_len":0}`,
+			want: want{links: -1, mentions: -1, emoji: 2, first: 1, rate: 10, backups: 10, minLen: 50, minProb: 50, similarity: 0.5,
+				casAPI: "https://api.cas.chat"}},
+		{name: "cas group without api takes the default", blob: `{"cas":{"token":"cas-token"}}`,
+			want: want{links: -1, mentions: -1, emoji: 2, first: 1, rate: 10, backups: 10, minLen: 50, minProb: 50, similarity: 0.5,
+				casAPI: "https://api.cas.chat"}},
+		{name: "explicit zeros survive", blob: `{"meta":{"links_limit":0},"max_emoji":0,"report":{"rate_limit":0},"min_msg_len":0,` +
+			`"cas":{"api":""}}`,
 			want: want{links: 0, mentions: -1, emoji: 0, first: 1, rate: 0, backups: 10, minLen: 0, minProb: 50, similarity: 0.5}},
 	}
 
@@ -1377,7 +1383,7 @@ func TestLoadConfigFromDB_OmittedZeroAwareKeysGetDefaults(t *testing.T) {
 
 			got := want{links: loaded.Meta.LinksLimit, mentions: loaded.Meta.MentionsLimit, emoji: loaded.MaxEmoji,
 				first: loaded.FirstMessagesCount, rate: loaded.Report.RateLimit, backups: loaded.MaxBackups, minLen: loaded.MinMsgLen,
-				minProb: loaded.MinSpamProbability, similarity: loaded.SimilarityThreshold}
+				minProb: loaded.MinSpamProbability, similarity: loaded.SimilarityThreshold, casAPI: loaded.CAS.API}
 			assert.Equal(t, tt.want, got)
 			assert.Equal(t, "test-instance", loaded.InstanceID, "template instance id must not replace the CLI value")
 			assert.True(t, loaded.Transient.ConfigDB)

@@ -345,7 +345,7 @@ Note: tokens and the bcrypt auth hash are persisted in the config DB and (when `
 When running with `--confdb` and `--server.enabled`, the web UI provides configuration management at:
 - POST `/config` - Save current configuration to database
 - POST `/config/reload` - Reload configuration from database (non-safe method so cross-origin CSRF protection applies)
-- PUT `/config` - Update specific settings
+- PUT `/config` - Apply the settings form. Send the whole form: an unchecked checkbox is not submitted, so an omitted one generally reads as off. Omitting `casEnabled` clears the CAS URL, and with `saveToDb=true` CAS stays off after a restart. Omitting `luaEnabledPlugins` uses all available plugins when Lua plugins are enabled. Omitting the super users field keeps the list. Omitting all meta fields keeps the meta group, but sending any of them without `metaEnabled` disables all meta checks, including contact-only and giveaway
 - DELETE `/config` - Remove configuration from database
 
 ### Settings UI vs CLI-only Fields

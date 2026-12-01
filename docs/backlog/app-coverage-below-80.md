@@ -1,10 +1,10 @@
 ---
 worth: later
-where: app, app/storage/engine
+where: app
 added: 2026-10-27
 ---
-# app and app/storage/engine test coverage is below 80%
+# app test coverage is below 80%
 
-Measured on master at 057c38e6 with `go test -cover`: `app` 68.9%, `app/storage/engine` 78.3%. Most of
-the gap in `app` is `main.go` startup and wiring code. Both packages fail the 80% threshold the commit
-checks enforce.
+Measured at 51cb3c5e with `go test -cover`: 69.1%. Most of the gap is `main.go` startup and wiring code:
+`main`, `execute` (41%) and `makeDetector` (62%). The package fails the 80% threshold the commit checks
+enforce.

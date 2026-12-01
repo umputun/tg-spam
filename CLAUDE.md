@@ -91,7 +91,8 @@
 - api.cas.chat answers every request without a key with 401 "API key required" (since 2026-10-25). `--cas.token` / `CAS_TOKEN` (Settings.CAS.Token) carries the Combot API key; `Detector.Check` runs CAS only when both `CasAPI` and `CasToken` are set, and `makeDetector` logs one `[WARN]` when the URL is set without a token
 - The token goes in the `Authorization: Bearer` header, never the `api_key` query parameter: `isCasSpam` puts the request URL into `Details` and log lines. 401 and 403 return the wrapped `errCasAuth` sentinel, which `repeater.Do` treats as terminal, so a rejected token costs one request; 429 and other non-200 statuses are still retried
 - `IsCASEnabled()` stays URL-only. It drives the web form's `casEnabled` checkbox, and unchecking it clears `CAS.API` (`app/webapi/config.go`). A token-aware predicate would render the box unchecked for every token-less install, so any unrelated dashboard save would clear the URL, and dashboard saves write the empty URL to the DB. The read-only row shows `true (inactive, no token)` instead
-- It is a credential wired like `Jev.Token`: `FieldCASToken` in `crypt.go` `sensitiveFieldAccessors`, `applyCLIOverrides` `cliCredentials`, `collectMaskedSecrets`, and the blanking list in `getSettingsHandler` (`app/webapi/webapi.go`), which is the sink easiest to miss since GET /settings otherwise returns every token in its JSON. The form never reads it
+- `CAS.API` is in `zeroAwarePaths`: a stored empty URL survives load and reload in the settings, and the running detector picks it up after a restart. A blob without the key gets the default from the seeded load. `PUT /config` expects the whole form, so a request without `casEnabled` clears the URL
+- `CAS.Token` is a credential wired like `Jev.Token`: `FieldCASToken` in `crypt.go` `sensitiveFieldAccessors`, `applyCLIOverrides` `cliCredentials`, `collectMaskedSecrets`, and the blanking list in `getSettingsHandler` (`app/webapi/webapi.go`), which is the sink easiest to miss since GET /settings otherwise returns every token in its JSON. The form never reads it
 - `api.cas.chat/export.csv` returns 404 "CSV exports are not supported anymore"; only `/check` remains
 
 ### Contact Detection
@@ -125,6 +126,10 @@
 - Admin `/warn` command (`DirectWarnReport`) targets the channel display name instead of `@Channel_Bot`
 - Admin notification text in `directReport` shows channel display name and channel ID instead of Channel_Bot identity
 - `extractUsername` supports `tg://user` links, `t.me` channel links, plain channel name+ID, and `{id name...}` formats
+
+### Admin Chat Forwards
+- `MsgHandler` (`app/events/admin.go`) rejects a locator match whose `ChatID` is not `primChatID` before any action: rows stored from `TestingIDs` chats carry that chat's message ids. It returns an error instead of using `msgHandlerFallback`, which bans `fwdID`
+- Never require `fwdID == info.UserID`. `ForwardOrigin` names the original author, so for spam that is itself a forward `fwdID` is that author and the located sender is the spammer. The same-text ambiguity inside the main group is accepted
 
 ### Report Command Routing
 - `spam`, `/spam`, `report`, `/report` are equivalent for a non-superuser: all four are matched by `isReportCommand` (`app/events/listener.go`) and behave identically in every path. `/report@botname` is additionally accepted; there is no `/spam@botname` equivalent, deliberately (nothing autocompletes it, the bot never calls `SetMyCommands`)
