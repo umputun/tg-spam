@@ -164,6 +164,13 @@ func (a *admin) MsgHandler(update tbapi.Update) error {
 	}
 
 	log.Printf("[DEBUG] locator found message %s", info)
+
+	// a match stored from a testing chat holds that chat's message id, so nothing can be deleted by it here.
+	// the fallback isn't safe either: the forward origin can be the original author of a forwarded post.
+	if info.ChatID != a.primChatID {
+		return fmt.Errorf("forwarded message matched a message from another chat %d, ignored; "+
+			"reply to the message with /spam in the main group", info.ChatID)
+	}
 	errs := new(multierror.Error)
 
 	// check if the forwarded message will ban a super-user and ignore it

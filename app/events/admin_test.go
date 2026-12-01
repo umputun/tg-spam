@@ -2039,6 +2039,7 @@ func TestAdmin_MsgHandler(t *testing.T) {
 		locatorMock := &mocks.LocatorMock{
 			MessageFunc: func(ctx context.Context, msg string) (storage.MsgMeta, bool) {
 				return storage.MsgMeta{
+					ChatID:   123,
 					UserID:   888,
 					UserName: "superuser",
 					MsgID:    999,
@@ -2108,6 +2109,7 @@ func TestAdmin_MsgHandler(t *testing.T) {
 		locatorMock := &mocks.LocatorMock{
 			MessageFunc: func(ctx context.Context, msg string) (storage.MsgMeta, bool) {
 				return storage.MsgMeta{
+					ChatID:   123,
 					UserID:   888,
 					UserName: "regularuser",
 					MsgID:    999,
@@ -2180,7 +2182,7 @@ func TestAdmin_MsgHandler(t *testing.T) {
 		// locator returns a negative channel ID (stored by procEvents for channel messages)
 		locatorMock := &mocks.LocatorMock{
 			MessageFunc: func(ctx context.Context, msg string) (storage.MsgMeta, bool) {
-				return storage.MsgMeta{UserID: -1001261918100, UserName: "spam_channel", MsgID: 999}, true
+				return storage.MsgMeta{ChatID: 123, UserID: -1001261918100, UserName: "spam_channel", MsgID: 999}, true
 			},
 			SpamFunc: func(ctx context.Context, userID int64) (storage.SpamData, bool) {
 				return storage.SpamData{}, true
@@ -2244,7 +2246,7 @@ func TestAdmin_MsgHandler(t *testing.T) {
 		// locator returns user ID matching the group chat ID (anonymous admin post)
 		locatorMock := &mocks.LocatorMock{
 			MessageFunc: func(ctx context.Context, msg string) (storage.MsgMeta, bool) {
-				return storage.MsgMeta{UserID: 123, UserName: "the_group", MsgID: 999}, true
+				return storage.MsgMeta{ChatID: 123, UserID: 123, UserName: "the_group", MsgID: 999}, true
 			},
 			SpamFunc: func(ctx context.Context, userID int64) (storage.SpamData, bool) {
 				return storage.SpamData{}, true
@@ -2302,7 +2304,7 @@ func TestAdmin_MsgHandler(t *testing.T) {
 		// locator stores linked channel posts under the channel ID
 		locatorMock := &mocks.LocatorMock{
 			MessageFunc: func(ctx context.Context, msg string) (storage.MsgMeta, bool) {
-				return storage.MsgMeta{UserID: -1001234567890, UserName: "linked_channel", MsgID: 999}, true
+				return storage.MsgMeta{ChatID: 123, UserID: -1001234567890, UserName: "linked_channel", MsgID: 999}, true
 			},
 			SpamFunc: func(ctx context.Context, userID int64) (storage.SpamData, bool) {
 				return storage.SpamData{}, true
@@ -2400,6 +2402,7 @@ func TestAdmin_MsgHandler(t *testing.T) {
 		locatorMock := &mocks.LocatorMock{
 			MessageFunc: func(ctx context.Context, msg string) (storage.MsgMeta, bool) {
 				return storage.MsgMeta{
+					ChatID:   123,
 					UserID:   888,
 					UserName: "regularuser",
 					MsgID:    999,
@@ -2474,6 +2477,7 @@ func TestAdmin_MsgHandler(t *testing.T) {
 		locatorMock := &mocks.LocatorMock{
 			MessageFunc: func(ctx context.Context, msg string) (storage.MsgMeta, bool) {
 				return storage.MsgMeta{
+					ChatID:   123,
 					UserID:   888,
 					UserName: "regularuser",
 					MsgID:    999,
@@ -2522,6 +2526,75 @@ func TestAdmin_MsgHandler(t *testing.T) {
 		assert.GreaterOrEqual(t, len(mockAPI.RequestCalls()), 2, "Should request to delete the message and ban user")
 		assert.Len(t, botMock.UpdateSpamCalls(), 1, "Should update spam samples")
 	})
+}
+
+func TestAdmin_MsgHandlerLocatorChat(t *testing.T) {
+	const primChatID, adminChatID, userID, originID = int64(123), int64(456), int64(888), int64(777)
+
+	tests := []struct {
+		name      string
+		meta      storage.MsgMeta
+		found     bool
+		wantErr   string
+		wantBan   int64
+		wantDelID int
+	}{
+		{name: "match from another chat acts on nothing", found: true,
+			meta:    storage.MsgMeta{ChatID: 999, UserID: userID, UserName: "tester", MsgID: 42},
+			wantErr: "reply to the message with /spam in the main group"},
+		{name: "match from the primary chat with another origin bans the poster", found: true,
+			meta:    storage.MsgMeta{ChatID: primChatID, UserID: userID, UserName: "poster", MsgID: 42},
+			wantBan: userID, wantDelID: 42},
+		{name: "no match falls back to the origin", wantBan: originID},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mockAPI := &mocks.TbAPIMock{
+				RequestFunc: func(tbapi.Chattable) (*tbapi.APIResponse, error) { return &tbapi.APIResponse{Ok: true}, nil },
+				SendFunc:    func(tbapi.Chattable) (tbapi.Message, error) { return tbapi.Message{}, nil },
+			}
+			botMock := &mocks.BotMock{
+				RemoveApprovedUserFunc: func(int64) error { return nil },
+				UpdateSpamFunc:         func(string) error { return nil },
+				OnMessageFunc:          func(bot.Message, bool) bot.Response { return bot.Response{} },
+			}
+			locatorMock := &mocks.LocatorMock{
+				MessageFunc: func(context.Context, string) (storage.MsgMeta, bool) { return tt.meta, tt.found },
+			}
+			adm := admin{tbAPI: mockAPI, bot: botMock, locator: locatorMock, primChatID: primChatID, adminChatID: adminChatID}
+
+			err := adm.MsgHandler(tbapi.Update{Message: &tbapi.Message{
+				Chat: tbapi.Chat{ID: adminChatID}, From: &tbapi.User{UserName: "admin", ID: 1}, Text: "spam http://example.com",
+				ForwardOrigin: &tbapi.MessageOrigin{Type: "user", SenderUser: &tbapi.User{ID: originID, UserName: "author"}},
+			}})
+
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				assert.NotContains(t, err.Error(), "example.com")
+				assert.Empty(t, mockAPI.RequestCalls())
+				assert.Empty(t, mockAPI.SendCalls())
+				assert.Empty(t, botMock.RemoveApprovedUserCalls())
+				assert.Empty(t, botMock.UpdateSpamCalls())
+				return
+			}
+
+			require.NoError(t, err)
+			var banned int64
+			var deleted int
+			for _, call := range mockAPI.RequestCalls() {
+				switch c := call.C.(type) {
+				case tbapi.BanChatMemberConfig:
+					banned = c.UserID
+				case tbapi.DeleteMessageConfig:
+					deleted = c.MessageID
+				}
+			}
+			assert.Equal(t, tt.wantBan, banned)
+			assert.Equal(t, tt.wantDelID, deleted)
+			assert.Len(t, botMock.UpdateSpamCalls(), 1)
+		})
+	}
 }
 
 func TestAdmin_MsgHandlerFallback(t *testing.T) {
@@ -2864,7 +2937,7 @@ func TestAdmin_MsgHandlerChecksTransformedText(t *testing.T) {
 			}
 			locatorMock := &mocks.LocatorMock{
 				MessageFunc: func(ctx context.Context, msg string) (storage.MsgMeta, bool) {
-					return storage.MsgMeta{UserID: 888, UserName: "spammer", MsgID: 999}, tt.locatorHit
+					return storage.MsgMeta{ChatID: 123, UserID: 888, UserName: "spammer", MsgID: 999}, tt.locatorHit
 				},
 				SpamFunc: func(ctx context.Context, userID int64) (storage.SpamData, bool) { return storage.SpamData{}, true },
 			}
@@ -3548,7 +3621,7 @@ func TestAdmin_ModerationOutcome(t *testing.T) {
 		}
 		locatorMock := &mocks.LocatorMock{
 			MessageFunc: func(ctx context.Context, msg string) (storage.MsgMeta, bool) {
-				return storage.MsgMeta{UserID: senderID, UserName: "spammer", MsgID: 999}, locatorFound
+				return storage.MsgMeta{ChatID: 123, UserID: senderID, UserName: "spammer", MsgID: 999}, locatorFound
 			},
 		}
 		adm := &admin{tbAPI: mockAPI, bot: botMock, primChatID: 123, adminChatID: 456, locator: locatorMock,
