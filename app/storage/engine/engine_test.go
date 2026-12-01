@@ -3,7 +3,9 @@ package engine
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -270,6 +272,51 @@ func TestBackupSqlite(t *testing.T) {
 	assert.Contains(t, backup, "value2")
 	assert.Contains(t, backup, "-- SQLite database backup")
 	assert.Contains(t, backup, "-- GID: test_gid")
+}
+
+func TestBackup_ReportsEveryWriteError(t *testing.T) {
+	errWrite := errors.New("disk full")
+	tests := []struct {
+		name   string
+		backup func(db *SQL, w io.Writer) error
+	}{
+		{name: "sqlite", backup: func(db *SQL, w io.Writer) error { return db.Backup(t.Context(), w) }},
+		{name: "sqlite as postgres", backup: func(db *SQL, w io.Writer) error { return db.BackupSqliteAsPostgres(t.Context(), w) }},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			db, err := NewSqlite(filepath.Join(t.TempDir(), "backup.db"), "gr1")
+			require.NoError(t, err)
+			defer db.Close()
+			_, err = db.Exec(`CREATE TABLE samples (id INTEGER PRIMARY KEY AUTOINCREMENT, gid TEXT, message TEXT);
+				CREATE INDEX idx_samples_gid ON samples(gid);
+				INSERT INTO samples (gid, message) VALUES ('gr1', 'first'), ('gr1', 'second')`)
+			require.NoError(t, err)
+
+			total := &limitedWriter{limit: -1}
+			require.NoError(t, tt.backup(db, total))
+			require.Positive(t, total.writes)
+
+			for n := range total.writes {
+				err := tt.backup(db, &limitedWriter{limit: n, err: errWrite})
+				require.ErrorIs(t, err, errWrite, "write %d of %d", n+1, total.writes)
+			}
+		})
+	}
+}
+
+type limitedWriter struct {
+	limit, writes int
+	err           error
+}
+
+func (w *limitedWriter) Write(p []byte) (int, error) {
+	if w.limit >= 0 && w.writes >= w.limit {
+		return 0, w.err
+	}
+	w.writes++
+	return len(p), nil
 }
 
 func TestInitTable(t *testing.T) {
