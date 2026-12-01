@@ -96,7 +96,7 @@ Both matching modes are case-insensitive and normalize multiple spaces to single
 
 **Combot Anti-Spam System (CAS) integration**
 
-CAS requires an API token for every request. Set `--cas.token=, [$CAS_TOKEN]` to enable the CAS check; without it the check is skipped and the bot logs a warning at startup. To disable CAS entirely, set `--cas.api=, [$CAS_API]` to empty string.
+CAS requires an API token for every request. Set `--cas.token=, [$CAS_TOKEN]` to enable the CAS check; without it the check is skipped and the bot logs a warning at startup. To disable CAS entirely, set `--cas.api=, [$CAS_API]` to empty string. With `--confdb`, the stored `cas.api` wins: an empty one, saved by unchecking "CAS Enabled" on the settings page, keeps CAS off after a restart. Checking the box again restores the default URL, not a custom one, and takes effect after a restart.
 
 CAS uses the Combot API key, which belongs to a Telegram account (see [CAS API](https://cas.chat/api)):
 

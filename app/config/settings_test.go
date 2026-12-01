@@ -386,6 +386,14 @@ func TestSettings_ApplyDefaults_SkipsZeroAware(t *testing.T) {
 			assertFn: func(t *testing.T, target *Settings) { assert.Equal(t, 0, target.MinMsgLen) },
 		},
 		{
+			name: "CAS.API",
+			setup: func(target, template *Settings) {
+				target.CAS.API = ""
+				template.CAS.API = "https://api.cas.chat"
+			},
+			assertFn: func(t *testing.T, target *Settings) { assert.Empty(t, target.CAS.API) },
+		},
+		{
 			name: "MaxEmoji",
 			setup: func(target, template *Settings) {
 				target.MaxEmoji = 0

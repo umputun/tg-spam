@@ -135,7 +135,8 @@ func (s *Server) loadConfigHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 // updateConfigHandler handles PUT /config request.
-// It updates specific configuration settings in memory and optionally saves to database.
+// It applies the settings form to the settings in memory and optionally saves them to database.
+// Callers should send the whole form, see updateSettingsFromForm for what an omitted field does.
 func (s *Server) updateConfigHandler(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, fmt.Sprintf("Failed to parse form: %v", err), http.StatusBadRequest)
@@ -265,7 +266,9 @@ func normalizeLuaEnabledPlugins(selected, available []string) []string {
 	return nil
 }
 
-// updateSettingsFromForm updates settings from form values
+// updateSettingsFromForm updates settings from the values of the settings page form. An unchecked checkbox
+// is not submitted, so an omitted one reads as off unless its handling below is gated on presence. Omitting
+// casEnabled clears CAS.API, omitting startupMessageEnabled clears Message.Startup.
 func updateSettingsFromForm(settings *config.Settings, r *http.Request) {
 	// general settings
 	if val := r.FormValue("primaryGroup"); val != "" {
