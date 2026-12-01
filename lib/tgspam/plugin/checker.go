@@ -18,6 +18,7 @@
 package plugin
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"path/filepath"
@@ -27,6 +28,8 @@ import (
 
 	"github.com/umputun/tg-spam/lib/spamcheck"
 )
+
+var errClosed = errors.New("lua checker is closed")
 
 // Checker implements a Lua plugin engine for spam detection
 type Checker struct {
@@ -132,6 +135,10 @@ func (c *Checker) newState() *lua.LState {
 func (c *Checker) LoadScript(path string) error {
 	c.lock.Lock()
 	defer c.lock.Unlock()
+
+	if c.vm.IsClosed() {
+		return errClosed
+	}
 
 	// create a new state for loading this script to avoid interference with other scripts
 	tempState := c.newState()
@@ -271,6 +278,9 @@ func (c *Checker) createResultCheck(name string) ResultCheck {
 			err := fmt.Errorf("lua checker %q not found", name)
 			return Result{Response: spamcheck.Response{Name: "lua-" + name, Spam: false, Details: err.Error(), Error: err}}
 		}
+		if c.vm.IsClosed() {
+			return Result{Response: spamcheck.Response{Name: "lua-" + name, Details: errClosed.Error(), Error: errClosed}}
+		}
 
 		// create Lua table from request
 		reqTable := c.vm.NewTable()
@@ -381,6 +391,9 @@ func (c *Checker) createJoinCheck(name string) JoinCheck {
 		if !ok {
 			return spamcheck.Response{}, false
 		}
+		if c.vm.IsClosed() {
+			return spamcheck.Response{Name: "lua-" + name, Details: errClosed.Error(), Error: errClosed}, true
+		}
 
 		reqTable := c.vm.NewTable()
 		reqTable.RawSetString("user_id", lua.LString(req.UserID))
@@ -416,11 +429,18 @@ func (c *Checker) warnOnce(name, kind, format string, args ...any) {
 	log.Printf(format, args...)
 }
 
-// Close cleans up resources used by the Checker
+// Close cleans up resources used by the Checker. It waits for a running check or load to finish.
+// After it message checks and registered join hooks return an error, as does LoadScript.
 func (c *Checker) Close() {
-	// stop the watcher if it exists
+	// the watcher reloads scripts under its own lock, so stopping it with c.lock held would deadlock
 	if c.watcher != nil {
 		c.watcher.Stop()
+	}
+
+	c.lock.Lock()
+	defer c.lock.Unlock()
+	if c.vm.IsClosed() {
+		return
 	}
 	c.vm.Close()
 }

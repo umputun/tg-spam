@@ -1158,6 +1158,84 @@ end
 	assert.Equal(t, 1, strings.Count(logs.String(), `[WARN] lua join checker "broken" failed`))
 }
 
+func TestChecker_UseAfterClose(t *testing.T) {
+	dir := t.TempDir()
+	withJoin, noJoin := filepath.Join(dir, "withjoin.lua"), filepath.Join(dir, "nojoin.lua")
+	body := "function check(req)\n\treturn true, \"flagged\", true\nend\n"
+	joinBody := "function check_join(req)\n\treturn true, \"flagged\"\nend\n"
+	require.NoError(t, os.WriteFile(withJoin, []byte(body+joinBody), 0o600))
+	require.NoError(t, os.WriteFile(noJoin, []byte(body), 0o600))
+
+	checker := NewChecker()
+	require.NoError(t, checker.LoadDirectory(dir))
+	check, err := checker.GetResultCheck("withjoin")
+	require.NoError(t, err)
+	joinCheck, err := checker.GetJoinCheck("withjoin")
+	require.NoError(t, err)
+	missingJoin, err := checker.GetJoinCheck("nojoin")
+	require.NoError(t, err)
+
+	checker.Close()
+	require.NotPanics(t, checker.Close)
+
+	res := check(spamcheck.Request{Msg: "hello"})
+	require.ErrorIs(t, res.Response.Error, errClosed)
+	assert.Equal(t, "lua-withjoin", res.Response.Name)
+	assert.False(t, res.Response.Spam)
+	assert.False(t, res.Approved)
+
+	resp, ok := joinCheck(spamcheck.Request{UserID: "1"})
+	assert.True(t, ok)
+	require.ErrorIs(t, resp.Error, errClosed)
+	assert.Equal(t, "lua-withjoin", resp.Name)
+	assert.False(t, resp.Spam)
+
+	_, ok = missingJoin(spamcheck.Request{UserID: "1"})
+	assert.False(t, ok)
+
+	require.ErrorIs(t, checker.LoadScript(withJoin), errClosed)
+	require.ErrorIs(t, checker.ReloadScript(withJoin), errClosed)
+}
+
+func TestChecker_CloseWhileChecking(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "spin.lua")
+	require.NoError(t, os.WriteFile(path, []byte(`
+function check(req)
+	local n = 0
+	for i = 1, 20000 do n = n + i end
+	return false, tostring(n)
+end
+`), 0o600))
+
+	checker := NewChecker()
+	require.NoError(t, checker.LoadScript(path))
+	check, err := checker.GetResultCheck("spin")
+	require.NoError(t, err)
+
+	var wg sync.WaitGroup
+	started, stop := make(chan struct{}, 4), make(chan struct{})
+	for range 4 {
+		wg.Go(func() {
+			started <- struct{}{}
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					check(spamcheck.Request{Msg: "hello"})
+				}
+			}
+		})
+	}
+	for range 4 {
+		<-started
+	}
+	checker.Close()
+	check(spamcheck.Request{Msg: "hello"})
+	close(stop)
+	wg.Wait()
+}
+
 func mapKeys[V any](m map[string]V) []string {
 	keys := make([]string, 0, len(m))
 	for k := range m {
