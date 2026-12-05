@@ -1355,8 +1355,8 @@ func migrateDicts(ctx context.Context, settings *config.Settings, dictDB *storag
 }
 
 // dictReplay reports whether a dictionary file is a byte-identical copy of its *.loaded file.
-// importing such a copy would only wipe the edits made since the last import; the updater's
-// rsync and a recreated container without a persisted samples dir both deliver one.
+// importing such a copy would only wipe the edits made since the last import; the updater's rsync
+// restores one beside its *.loaded file after every samples repo change.
 // an empty dictionary of that type is never a replay, so a new database is still seeded.
 func dictReplay(ctx context.Context, dictDB *storage.Dictionary, file string, dictType storage.DictionaryType) (bool, error) {
 	loaded, err := os.ReadFile(file + ".loaded") //nolint:gosec // file path is controlled by the app

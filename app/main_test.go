@@ -1153,6 +1153,50 @@ func Test_migrateDicts(t *testing.T) {
 		require.NoError(t, err)
 	})
 
+	t.Run("unchanged exclude tokens file appears again", func(t *testing.T) {
+		dir := t.TempDir()
+		st := makeTestSettings()
+		st.Files.SamplesDataPath = dir
+		db, err := engine.NewSqlite(":memory:", "gr1")
+		require.NoError(t, err)
+		defer db.Close()
+		dict, err := storage.NewDictionary(context.Background(), db)
+		require.NoError(t, err)
+
+		excludeFile := filepath.Join(dir, excludeTokensFile)
+		require.NoError(t, os.WriteFile(excludeFile, []byte("token1\ntoken2"), 0o600))
+		require.NoError(t, migrateDicts(context.Background(), st, dict))
+		require.NoError(t, dict.Add(context.Background(), storage.DictionaryTypeIgnoredWord, "added in ui"))
+
+		require.NoError(t, os.WriteFile(excludeFile, []byte("token1\ntoken2"), 0o600))
+		require.NoError(t, migrateDicts(context.Background(), st, dict))
+
+		words, err := dict.Read(context.Background(), storage.DictionaryTypeIgnoredWord)
+		require.NoError(t, err)
+		assert.ElementsMatch(t, []string{"token1", "token2", "added in ui"}, words)
+	})
+
+	t.Run("unchanged file imported when only the other type has entries", func(t *testing.T) {
+		dir := t.TempDir()
+		st := makeTestSettings()
+		st.Files.SamplesDataPath = dir
+		db, err := engine.NewSqlite(":memory:", "gr1")
+		require.NoError(t, err)
+		defer db.Close()
+		dict, err := storage.NewDictionary(context.Background(), db)
+		require.NoError(t, err)
+		require.NoError(t, dict.Add(context.Background(), storage.DictionaryTypeStopPhrase, "stop1"))
+
+		excludeFile := filepath.Join(dir, excludeTokensFile)
+		require.NoError(t, os.WriteFile(excludeFile+".loaded", []byte("token1\ntoken2"), 0o600))
+		require.NoError(t, os.WriteFile(excludeFile, []byte("token1\ntoken2"), 0o600))
+		require.NoError(t, migrateDicts(context.Background(), st, dict))
+
+		words, err := dict.Read(context.Background(), storage.DictionaryTypeIgnoredWord)
+		require.NoError(t, err)
+		assert.ElementsMatch(t, []string{"token1", "token2"}, words)
+	})
+
 	t.Run("unchanged file imported into empty dictionary", func(t *testing.T) {
 		dir := t.TempDir()
 		st := makeTestSettings()
