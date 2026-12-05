@@ -28,6 +28,11 @@ services:
       - postgres
     volumes:
       - ./logs:/srv/logs        # mount logs location to host's ./logs directory
+      # keeps /srv/data across recreates, so the entrypoint copies the preset files into it only once and a
+      # recreated container does not import the preset dictionary over admin edits. adding it to an existing
+      # setup imports the preset once more on its first start: stop phrases and ignored words changed in the
+      # web UI have to be made again after it
+      - tg-data:/srv/data
     command: --super=user1 --super=user2 # list of super-users
     labels:                     # labels for reproxy, runs on /tg-spam path
         reproxy.port: "8080"    # port of the web server
@@ -78,3 +83,4 @@ services:
 
 volumes:
   pg-data:
+  tg-data:
