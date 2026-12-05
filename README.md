@@ -367,6 +367,8 @@ If a user renames any `*.loaded` files back to their original `.txt` extension, 
 
 This behavior allows resetting and reloading specific datasets if needed while maintaining database consistency.
 
+The stop words and excluded tokens files are skipped when they are byte-identical to the `*.loaded` file next to them, unless the database holds no entries of that type. Such a copy reappears when the updater syncs its samples repository again or a recreated container gets the preset files back, and importing it would undo the stop phrases and ignored words changed in the web UI since. The file is still renamed to `*.loaded`. A file with any change is imported as described above and replaces those edits.
+
 The database-driven architecture offers several benefits:
 -  Simplified data management through a single storage solution.
 -  Improved performance with optimized database access.

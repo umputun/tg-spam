@@ -1124,6 +1124,54 @@ func Test_migrateDicts(t *testing.T) {
 		assert.Equal(t, 0, s.TotalStopPhrases)
 		assert.Equal(t, 2, s.TotalIgnoredWords)
 	})
+
+	// regression for #491: a dictionary file delivered again unchanged wiped edits made in the web UI
+	t.Run("unchanged file appears again", func(t *testing.T) {
+		dir := t.TempDir()
+		st := makeTestSettings()
+		st.Files.SamplesDataPath = dir
+		db, err := engine.NewSqlite(":memory:", "gr1")
+		require.NoError(t, err)
+		defer db.Close()
+		dict, err := storage.NewDictionary(context.Background(), db)
+		require.NoError(t, err)
+
+		stopFile := filepath.Join(dir, stopWordsFile)
+		require.NoError(t, os.WriteFile(stopFile, []byte("stop1\nstop2"), 0o600))
+		require.NoError(t, migrateDicts(context.Background(), st, dict))
+		require.NoError(t, dict.Add(context.Background(), storage.DictionaryTypeStopPhrase, "added in ui"))
+
+		require.NoError(t, os.WriteFile(stopFile, []byte("stop1\nstop2"), 0o600))
+		require.NoError(t, migrateDicts(context.Background(), st, dict))
+
+		phrases, err := dict.Read(context.Background(), storage.DictionaryTypeStopPhrase)
+		require.NoError(t, err)
+		assert.ElementsMatch(t, []string{"stop1", "stop2", "added in ui"}, phrases)
+		_, err = os.Stat(stopFile)
+		require.ErrorIs(t, err, os.ErrNotExist)
+		_, err = os.Stat(stopFile + ".loaded")
+		require.NoError(t, err)
+	})
+
+	t.Run("unchanged file imported into empty dictionary", func(t *testing.T) {
+		dir := t.TempDir()
+		st := makeTestSettings()
+		st.Files.SamplesDataPath = dir
+		db, err := engine.NewSqlite(":memory:", "gr1")
+		require.NoError(t, err)
+		defer db.Close()
+		dict, err := storage.NewDictionary(context.Background(), db)
+		require.NoError(t, err)
+
+		excludeFile := filepath.Join(dir, excludeTokensFile)
+		require.NoError(t, os.WriteFile(excludeFile+".loaded", []byte("token1\ntoken2"), 0o600))
+		require.NoError(t, os.WriteFile(excludeFile, []byte("token1\ntoken2"), 0o600))
+		require.NoError(t, migrateDicts(context.Background(), st, dict))
+
+		words, err := dict.Read(context.Background(), storage.DictionaryTypeIgnoredWord)
+		require.NoError(t, err)
+		assert.ElementsMatch(t, []string{"token1", "token2"}, words)
+	})
 }
 
 func TestBackupDB(t *testing.T) {

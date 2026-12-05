@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -1294,6 +1295,17 @@ func migrateDicts(ctx context.Context, settings *config.Settings, dictDB *storag
 			log.Printf("[DEBUG] dictionary file %s not found, skip", file)
 			return &storage.DictionaryStats{}, nil
 		}
+		replay, err := dictReplay(ctx, dictDB, file, dictType)
+		if err != nil {
+			return nil, err
+		}
+		if replay {
+			log.Printf("[INFO] dictionary file %s is unchanged since its last import, keep %s entries", file, dictType)
+			if renameErr := os.Rename(file, file+".loaded"); renameErr != nil {
+				return nil, fmt.Errorf("can't rename dictionary file, %w", renameErr)
+			}
+			return &storage.DictionaryStats{}, nil
+		}
 		fh, err := os.Open(file) //nolint:gosec // file path is controlled by the app
 		if err != nil {
 			return nil, fmt.Errorf("can't open dictionary file, %w", err)
@@ -1340,6 +1352,35 @@ func migrateDicts(ctx context.Context, settings *config.Settings, dictDB *storag
 		log.Printf("[DEBUG] dictionaries migration done: %s", s)
 	}
 	return nil
+}
+
+// dictReplay reports whether a dictionary file is a byte-identical copy of its *.loaded file.
+// importing such a copy would only wipe the edits made since the last import; the updater's
+// rsync and a recreated container without a persisted samples dir both deliver one.
+// an empty dictionary of that type is never a replay, so a new database is still seeded.
+func dictReplay(ctx context.Context, dictDB *storage.Dictionary, file string, dictType storage.DictionaryType) (bool, error) {
+	loaded, err := os.ReadFile(file + ".loaded") //nolint:gosec // file path is controlled by the app
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("can't read loaded dictionary file, %w", err)
+	}
+	current, err := os.ReadFile(file) //nolint:gosec // file path is controlled by the app
+	if err != nil {
+		return false, fmt.Errorf("can't read dictionary file, %w", err)
+	}
+	if !bytes.Equal(current, loaded) {
+		return false, nil
+	}
+	stats, err := dictDB.Stats(ctx)
+	if err != nil {
+		return false, fmt.Errorf("can't get dictionary stats, %w", err)
+	}
+	if dictType == storage.DictionaryTypeStopPhrase {
+		return stats.TotalStopPhrases > 0, nil
+	}
+	return stats.TotalIgnoredWords > 0, nil
 }
 
 // backupDB creates a backup of the db file if the version has changed. It copies the db file to a new db file
