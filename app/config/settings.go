@@ -131,6 +131,7 @@ type MetaSettings struct {
 	ContactOnly     bool   `json:"contact_only" yaml:"contact_only" db:"meta_contact_only"`
 	Giveaway        bool   `json:"giveaway" yaml:"giveaway" db:"meta_giveaway"`
 	ExternalReply   bool   `json:"external_reply" yaml:"external_reply" db:"meta_external_reply"`
+	Sticker         bool   `json:"sticker" yaml:"sticker" db:"meta_sticker"`
 }
 
 // OpenAISettings contains OpenAI integration settings
@@ -417,7 +418,8 @@ func (s *Settings) IsMetaEnabled() bool {
 		s.Meta.UsernameSymbols != "" ||
 		s.Meta.ContactOnly ||
 		s.Meta.Giveaway ||
-		s.Meta.ExternalReply
+		s.Meta.ExternalReply ||
+		s.Meta.Sticker
 }
 
 // IsCASEnabled returns true if the CAS API URL is set. The check also needs CAS.Token and is

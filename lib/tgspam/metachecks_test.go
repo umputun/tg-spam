@@ -597,6 +597,40 @@ func TestContactCheck(t *testing.T) {
 	}
 }
 
+func TestStickerCheck(t *testing.T) {
+	tests := []struct {
+		name     string
+		req      spamcheck.Request
+		expected spamcheck.Response
+	}{
+		{
+			name:     "text message without sticker",
+			req:      spamcheck.Request{Msg: "This is a message with text.", Meta: spamcheck.MetaData{HasSticker: false}},
+			expected: spamcheck.Response{Name: "sticker", Spam: false, Details: "no sticker"},
+		},
+		{
+			name:     "sticker",
+			req:      spamcheck.Request{Msg: "", Meta: spamcheck.MetaData{HasSticker: true}},
+			expected: spamcheck.Response{Name: "sticker", Spam: true, Details: "sticker message"},
+		},
+		{
+			name: "sticker replying to a long message",
+			req: spamcheck.Request{
+				Msg:   "\nlong enough parent message written by someone else",
+				Quote: "long enough parent message written by someone else",
+				Meta:  spamcheck.MetaData{HasSticker: true},
+			},
+			expected: spamcheck.Response{Name: "sticker", Spam: true, Details: "sticker message"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.expected, StickerCheck()(tt.req))
+		})
+	}
+}
+
 func TestKeyboardCheck(t *testing.T) {
 	tests := []struct {
 		name     string

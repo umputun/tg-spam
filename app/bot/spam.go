@@ -133,6 +133,9 @@ func (s *SpamFilter) OnMessage(msg Message, checkOnly bool) (response Response) 
 	if msg.WithDocument {
 		spamReq.Meta.HasDocument = true
 	}
+	if msg.WithSticker {
+		spamReq.Meta.HasSticker = true
+	}
 	if msg.WithExternalReply {
 		spamReq.Meta.HasExternalReply = true
 	}

@@ -204,6 +204,17 @@ func ContactCheck() MetaCheck {
 	}
 }
 
+// StickerCheck is a function that returns a MetaCheck function.
+// It checks if the message is a sticker. Telegram stickers carry no text, so presence alone decides.
+func StickerCheck() MetaCheck {
+	return func(req spamcheck.Request) spamcheck.Response {
+		if req.Meta.HasSticker {
+			return spamcheck.Response{Name: "sticker", Spam: true, Details: "sticker message"}
+		}
+		return spamcheck.Response{Name: "sticker", Spam: false, Details: "no sticker"}
+	}
+}
+
 // ForwardedCheck is a function that returns a MetaCheck function.
 // It checks if the message is a forwarded message.
 func ForwardedCheck() MetaCheck {

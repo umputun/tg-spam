@@ -72,6 +72,7 @@ type TelegramListener struct {
 	AdmitDocuments          bool          // admit text-less documents for detector checks and locator-backed counters
 	AdmitContacts           bool          // admit text-less shared contacts for detector checks and locator-backed counters
 	AdmitAudio              bool          // admit caption-less audio files for detector checks and locator-backed counters
+	AdmitStickers           bool          // admit stickers for detector checks and locator-backed counters
 
 	adminHandler    *admin
 	reportsHandler  *userReports
@@ -405,16 +406,18 @@ func (l *TelegramListener) procEvents(update tbapi.Update) error {
 	log.Printf("[DEBUG] %s", string(msgJSON))
 	msg := transform(update.Message)
 
-	// a text-less document, shared contact or audio file is admitted only when its own check is on. once admitted it is
-	// stored by the locator, inflating the per-user count --max-short-msg-count bans on, and it reaches the
-	// checks that need no message text: stop-words (matched against username and user ID too),
+	// a text-less document, shared contact, audio file or sticker is admitted only when its own check is on. once
+	// admitted it is stored by the locator, inflating the per-user count --max-short-msg-count bans on, and it reaches
+	// the checks that need no message text: stop-words (matched against username and user ID too),
 	// username-symbols, lua plugins and CAS, which runs when --cas.token is set and bans permanently
 	documentAdmitted := msg.WithDocument && l.AdmitDocuments
 	contactAdmitted := msg.WithContact && l.AdmitContacts
 	audioAdmitted := msg.WithAudio && l.AdmitAudio
+	stickerAdmitted := msg.WithSticker && l.AdmitStickers
 
 	if strings.TrimSpace(msg.Text) == "" && msg.Image == nil && !msg.WithVideoNote && !msg.WithVideo &&
-		!msg.WithForward && !msg.WithExternalReply && !documentAdmitted && !contactAdmitted && !audioAdmitted {
+		!msg.WithForward && !msg.WithExternalReply && !documentAdmitted && !contactAdmitted && !audioAdmitted &&
+		!stickerAdmitted {
 		// an edit that removed the text is not checked, so its earlier text would keep counting as a duplicate
 		if update.Message.EditDate != 0 {
 			l.Bot.ForgetMessage(*msg)

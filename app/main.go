@@ -102,6 +102,7 @@ type options struct {
 		UsernameSymbols string `long:"username-symbols" env:"USERNAME_SYMBOLS" description:"prohibited symbols in username, disabled by default"`
 		Giveaway        bool   `long:"giveaway" env:"GIVEAWAY" description:"enable giveaway check"`
 		ExternalReply   bool   `long:"external-reply" env:"EXTERNAL_REPLY" description:"enable external reply check"`
+		Sticker         bool   `long:"sticker" env:"STICKER" description:"enable sticker check"`
 	} `group:"meta" namespace:"meta" env-namespace:"META"`
 
 	OpenAI struct {
@@ -549,6 +550,7 @@ func execute(ctx context.Context, settings *config.Settings, reloadNormalize fun
 		AdmitDocuments:          settings.Meta.DocumentsOnly,
 		AdmitContacts:           settings.Meta.ContactOnly,
 		AdmitAudio:              settings.Meta.AudiosOnly,
+		AdmitStickers:           settings.Meta.Sticker,
 	}
 
 	if settings.Delete.JoinMessages {
@@ -965,6 +967,10 @@ func makeDetector(settings *config.Settings) *tgspam.Detector {
 	if settings.Meta.ContactOnly {
 		log.Printf("[INFO] contact only check enabled")
 		metaChecks = append(metaChecks, tgspam.ContactCheck())
+	}
+	if settings.Meta.Sticker {
+		log.Printf("[INFO] sticker check enabled")
+		metaChecks = append(metaChecks, tgspam.StickerCheck())
 	}
 	if settings.Meta.UsernameSymbols != "" {
 		log.Printf("[INFO] username symbols check enabled, prohibited symbols: %q", settings.Meta.UsernameSymbols)
