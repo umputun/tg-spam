@@ -240,6 +240,12 @@ This option is disabled by default. If `--meta.giveaway` is set or `env:META_GIV
 
 This option is disabled by default. If `--meta.external-reply` is set or `env:META_EXTERNAL_REPLY` is `true`, the bot will check if the message replies to a message from another chat (Telegram's `external_reply`). If it does, it will be marked as spam. This targets spammers who reply to a post in an external channel and add a short comment, since the referenced content itself is not available for content checks.
 
+**Sticker check**
+
+This option is disabled by default. If `--meta.sticker` is set or `env:META_STICKER` is `true`, any sticker message is marked as spam. This targets spammers who create a sticker pack with an ad image and post that sticker, since a sticker carries no text for the content checks to read. Only users who are not yet approved are checked; in `--paranoid` mode stickers from approved users are flagged too.
+
+Enabling this check also admits sticker messages for evaluation. An admitted sticker is stored in the message locator, counts toward `--max-short-msg-count` if that is configured, and goes through the checks that do not need message text: stopword matching, the username-symbols check, Lua plugins, and CAS when `--cas.token` is set. With the check off, a directly posted sticker is dropped on intake. A forwarded one, or one attached to a reply to a message from another chat, is admitted regardless of this option. A sticker posted as a reply to a message at least `--min-msg-len` long is checked together with the replied-to text, so an LLM in veto mode can clear it.
+
 **Multi-language words**
 
 Using words that mix characters from multiple languages is a common spam technique. To detect such messages, the bot can check the message for the presence of such words. This option is disabled by default and can be enabled with the `--multi-lang=, [$MULTI_LANG]` parameter. Setting it to a number above `0` will enable this check, and the bot will mark the message as spam if it contains words with characters from more than one language in more than the specified number of words.
@@ -272,7 +278,7 @@ Configure with:
 
 This option is disabled by default. When enabled, the bot bans an unapproved user who has accumulated too many short messages without graduating to "approved" status. This catches spammers who probe a channel with innocuous one-word messages ("hi", "hello", "yo") that individually evade content-based checks and the duplicate detector.
 
-Media-only messages (a photo or video with no caption) count as short messages too, since image flooding is the same probing pattern without text. An unapproved user posting several caption-less photos will reach the threshold. A caption-less file or GIF posted directly counts only when `--meta.document-only` is enabled; without it, it is dropped before the counter sees it. A forwarded one, or one attached to a reply to a message from another chat, is admitted regardless of that option and counts either way. A contact card follows the same rule with `--meta.contact-only`.
+Media-only messages (a photo or video with no caption) count as short messages too, since image flooding is the same probing pattern without text. An unapproved user posting several caption-less photos will reach the threshold. A caption-less file or GIF posted directly counts only when `--meta.document-only` is enabled; without it, it is dropped before the counter sees it. A forwarded one, or one attached to a reply to a message from another chat, is admitted regardless of that option and counts either way. A contact card follows the same rule with `--meta.contact-only`, and a sticker with `--meta.sticker`.
 
 **Important**: this check requires the first-message evaluation path (`--first-messages-count > 0` or `--first-message-only`); `--paranoid` mode is incompatible and rejected at startup. When it is enabled, the configuration also requires `--min-msg-len` of 2 or more, so that non-empty text can count as short; 0 and 1 are rejected at startup, which also rejects the media-only counting that 1 allowed. With `--confdb`, CLI flags do not override these two settings: if short-message flood detection is enabled with a stored `min_msg_len` of 0 or 1, change and save it through the web settings before upgrading, or startup will fail. A stored 0 is kept on load, like any other explicitly saved value. The risk window for naturally terse legitimate users is bounded to the evaluation period; once approved, the check skips for the rest of that user's lifetime.
 
@@ -523,7 +529,7 @@ local approved_user_ids = {
 
 function check(request)
     -- request contains: msg, user_id, user_name, first_name, last_name, is_premium, meta
-    -- meta contains: images, links, mentions, has_video, has_audio, has_forward, has_keyboard, has_giveaway, has_contact, has_document, has_external_reply, message_id
+    -- meta contains: images, links, mentions, has_video, has_audio, has_forward, has_keyboard, has_giveaway, has_contact, has_document, has_sticker, has_external_reply, message_id
 
     if string.match(request.msg, "some pattern") then
         return true, "matched suspicious pattern"
@@ -749,6 +755,7 @@ meta:
       --meta.username-symbols=          prohibited symbols in username, disabled by default [$META_USERNAME_SYMBOLS]
       --meta.giveaway                   enable giveaway check [$META_GIVEAWAY]
       --meta.external-reply             enable external reply check [$META_EXTERNAL_REPLY]
+      --meta.sticker                    enable sticker check [$META_STICKER]
 
 openai:
       --openai.token=                   openai token, disabled if neither token nor apibase is set [$OPENAI_TOKEN]

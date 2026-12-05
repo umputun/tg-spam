@@ -3232,14 +3232,17 @@ func TestTelegramListener_TextlessAttachmentIntake(t *testing.T) {
 	document := &tbapi.Document{FileID: "doc1"}
 	contact := &tbapi.Contact{PhoneNumber: "+15550001111", FirstName: "Scam", UserID: 777}
 	audio := &tbapi.Audio{FileID: "audio1"}
+	sticker := &tbapi.Sticker{FileID: "sticker1", SetName: "xcvgf45kjhg"}
 	tests := []struct {
 		name           string
 		document       *tbapi.Document
 		contact        *tbapi.Contact
 		audio          *tbapi.Audio
+		sticker        *tbapi.Sticker
 		admitDocuments bool
 		admitContacts  bool
 		admitAudio     bool
+		admitStickers  bool
 		wantChecked    bool
 	}{
 		{name: "document, documents check on", document: document, admitDocuments: true, wantChecked: true},
@@ -3252,6 +3255,10 @@ func TestTelegramListener_TextlessAttachmentIntake(t *testing.T) {
 		{name: "audio, audio check off", audio: audio, wantChecked: false},
 		{name: "audio, only contact check on", audio: audio, admitContacts: true, wantChecked: false},
 		{name: "document, only audio check on", document: document, admitAudio: true, wantChecked: false},
+		{name: "sticker, sticker check on", sticker: sticker, admitStickers: true, wantChecked: true},
+		{name: "sticker, sticker check off", sticker: sticker, wantChecked: false},
+		{name: "sticker, only documents check on", sticker: sticker, admitDocuments: true, wantChecked: false},
+		{name: "document, only sticker check on", document: document, admitStickers: true, wantChecked: false},
 	}
 
 	for _, tt := range tests {
@@ -3283,6 +3290,7 @@ func TestTelegramListener_TextlessAttachmentIntake(t *testing.T) {
 				AdmitDocuments: tt.admitDocuments,
 				AdmitContacts:  tt.admitContacts,
 				AdmitAudio:     tt.admitAudio,
+				AdmitStickers:  tt.admitStickers,
 			}
 
 			update := tbapi.Update{
@@ -3293,6 +3301,7 @@ func TestTelegramListener_TextlessAttachmentIntake(t *testing.T) {
 					Document:  tt.document,
 					Contact:   tt.contact,
 					Audio:     tt.audio,
+					Sticker:   tt.sticker,
 					MessageID: 789,
 				},
 			}
@@ -3313,6 +3322,7 @@ func TestTelegramListener_TextlessAttachmentIntake(t *testing.T) {
 			assert.Equal(t, tt.document != nil, got.WithDocument)
 			assert.Equal(t, tt.contact != nil, got.WithContact)
 			assert.Equal(t, tt.audio != nil, got.WithAudio)
+			assert.Equal(t, tt.sticker != nil, got.WithSticker)
 			assert.Empty(t, got.Text)
 			count, cErr := locator.CountUserMessages(context.Background(), "456")
 			require.NoError(t, cErr)

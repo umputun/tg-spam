@@ -68,6 +68,7 @@ func optToSettings(opts options) *config.Settings {
 			ContactOnly:     opts.Meta.ContactOnly,
 			Giveaway:        opts.Meta.Giveaway,
 			ExternalReply:   opts.Meta.ExternalReply,
+			Sticker:         opts.Meta.Sticker,
 		},
 
 		OpenAI: config.OpenAISettings{

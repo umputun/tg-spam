@@ -1907,6 +1907,7 @@ func TestUpdateSettingsFromForm_MetaDisabled_ClearsAllMetaFields(t *testing.T) {
 			ContactOnly:     true,
 			Giveaway:        true,
 			ExternalReply:   true,
+			Sticker:         true,
 		},
 	}
 
@@ -1925,6 +1926,7 @@ func TestUpdateSettingsFromForm_MetaDisabled_ClearsAllMetaFields(t *testing.T) {
 	form.Add("metaContactOnly", "on")
 	form.Add("metaGiveaway", "on")
 	form.Add("metaExternalReply", "on")
+	form.Add("metaSticker", "on")
 	// metaEnabled deliberately absent (master toggle off)
 
 	req := httptest.NewRequest("PUT", "/config", strings.NewReader(form.Encode()))
@@ -1947,6 +1949,7 @@ func TestUpdateSettingsFromForm_MetaDisabled_ClearsAllMetaFields(t *testing.T) {
 	assert.False(t, settings.Meta.ContactOnly, "ContactOnly must be cleared")
 	assert.False(t, settings.Meta.Giveaway, "Giveaway must be cleared")
 	assert.False(t, settings.Meta.ExternalReply, "ExternalReply must be cleared")
+	assert.False(t, settings.Meta.Sticker, "Sticker must be cleared")
 	assert.False(t, settings.IsMetaEnabled(), "IsMetaEnabled must report false after master toggle off")
 }
 
@@ -2036,34 +2039,43 @@ func TestUpdateSettingsFromForm_MetaEnabled_BooleanFieldsRespectPresence(t *test
 	assert.False(t, settings.Meta.VideosOnly, "rendered boolean absent from form is unchecked")
 }
 
-func TestUpdateSettingsFromForm_MetaDocumentsOnly_RoundTrip(t *testing.T) {
-	// metaDocumentOnly follows the same presence-of-on semantics as its
-	// sibling boolean fields: checked sets it, and a later save with the
-	// box unchecked (but metaEnabled still on) clears it back to false
-	settings := &config.Settings{}
+func TestUpdateSettingsFromForm_MetaCheckbox_RoundTrip(t *testing.T) {
+	tests := []struct {
+		field string
+		get   func(s *config.Settings) bool
+	}{
+		{field: "metaDocumentOnly", get: func(s *config.Settings) bool { return s.Meta.DocumentsOnly }},
+		{field: "metaSticker", get: func(s *config.Settings) bool { return s.Meta.Sticker }},
+	}
 
-	setForm := url.Values{}
-	setForm.Add("metaEnabled", "on")
-	setForm.Add("metaDocumentOnly", "on")
+	for _, tt := range tests {
+		t.Run(tt.field, func(t *testing.T) {
+			settings := &config.Settings{}
 
-	req := httptest.NewRequest("PUT", "/config", strings.NewReader(setForm.Encode()))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	require.NoError(t, req.ParseForm())
+			setForm := url.Values{}
+			setForm.Add("metaEnabled", "on")
+			setForm.Add(tt.field, "on")
 
-	updateSettingsFromForm(settings, req)
+			req := httptest.NewRequest("PUT", "/config", strings.NewReader(setForm.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			require.NoError(t, req.ParseForm())
 
-	assert.True(t, settings.Meta.DocumentsOnly, "checkbox checked must set DocumentsOnly")
+			updateSettingsFromForm(settings, req)
 
-	clearForm := url.Values{}
-	clearForm.Add("metaEnabled", "on")
+			assert.True(t, tt.get(settings), "checkbox checked must set the field")
 
-	req = httptest.NewRequest("PUT", "/config", strings.NewReader(clearForm.Encode()))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	require.NoError(t, req.ParseForm())
+			clearForm := url.Values{}
+			clearForm.Add("metaEnabled", "on")
 
-	updateSettingsFromForm(settings, req)
+			req = httptest.NewRequest("PUT", "/config", strings.NewReader(clearForm.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			require.NoError(t, req.ParseForm())
 
-	assert.False(t, settings.Meta.DocumentsOnly, "checkbox unchecked must clear DocumentsOnly")
+			updateSettingsFromForm(settings, req)
+
+			assert.False(t, tt.get(settings), "checkbox unchecked must clear the field")
+		})
+	}
 }
 
 func TestUpdateSettingsFromForm_AdminNoLinks(t *testing.T) {

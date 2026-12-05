@@ -1254,6 +1254,42 @@ func TestTelegramListener_transformDocument(t *testing.T) {
 	}
 }
 
+func TestTelegramListener_transformSticker(t *testing.T) {
+	tbl := []struct {
+		name        string
+		in          *tbapi.Message
+		wantSticker bool
+		wantForward bool
+	}{
+		{
+			name: "sticker message",
+			in: &tbapi.Message{MessageID: 1, From: &tbapi.User{ID: 123}, Chat: tbapi.Chat{ID: 456},
+				Sticker: &tbapi.Sticker{FileID: "st1", SetName: "xcvgf45kjhg"}},
+			wantSticker: true,
+		},
+		{
+			name: "forwarded sticker",
+			in: &tbapi.Message{MessageID: 2, From: &tbapi.User{ID: 123}, Chat: tbapi.Chat{ID: 456},
+				Sticker: &tbapi.Sticker{FileID: "st1"}, ForwardOrigin: &tbapi.MessageOrigin{Type: "user"}},
+			wantSticker: true,
+			wantForward: true,
+		},
+		{
+			name: "plain text message",
+			in:   &tbapi.Message{MessageID: 3, From: &tbapi.User{ID: 123}, Chat: tbapi.Chat{ID: 456}, Text: "text"},
+		},
+	}
+
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			res := transform(tt.in)
+			assert.Equal(t, tt.wantSticker, res.WithSticker)
+			assert.Equal(t, tt.wantForward, res.WithForward)
+			assert.Equal(t, tt.in.Text, res.Text)
+		})
+	}
+}
+
 func TestTelegramListener_transformExternalReply(t *testing.T) {
 	tbl := []struct {
 		name string

@@ -424,6 +424,36 @@ func Test_makeDetector(t *testing.T) {
 		_, ok := documentsResp(cr)
 		assert.False(t, ok, "documents check must not run when disabled")
 	})
+
+	stickerResp := func(cr []spamcheck.Response) (spamcheck.Response, bool) {
+		for _, r := range cr {
+			if r.Name == "sticker" {
+				return r, true
+			}
+		}
+		return spamcheck.Response{}, false
+	}
+
+	t.Run("sticker registers the check when enabled", func(t *testing.T) {
+		settings := makeTestSettings()
+		settings.Meta.Sticker = true
+
+		det := makeDetector(settings)
+		spam, cr := det.Check(spamcheck.Request{Msg: "", UserID: "u1", Meta: spamcheck.MetaData{HasSticker: true}})
+		st, ok := stickerResp(cr)
+		require.True(t, ok, "sticker check must run")
+		assert.True(t, st.Spam)
+		assert.True(t, spam)
+	})
+
+	t.Run("sticker does not register the check when disabled", func(t *testing.T) {
+		settings := makeTestSettings()
+
+		det := makeDetector(settings)
+		_, cr := det.Check(spamcheck.Request{Msg: "", UserID: "u1", Meta: spamcheck.MetaData{HasSticker: true}})
+		_, ok := stickerResp(cr)
+		assert.False(t, ok, "sticker check must not run when disabled")
+	})
 }
 
 func Test_initLuaPlugins(t *testing.T) {

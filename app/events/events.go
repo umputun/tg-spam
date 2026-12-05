@@ -401,6 +401,9 @@ func transform(msg *tbapi.Message) *bot.Message {
 	if msg.Contact != nil {
 		message.WithContact = true
 	}
+	if msg.Sticker != nil {
+		message.WithSticker = true
+	}
 	if msg.Giveaway != nil || msg.GiveawayCreated != nil || msg.GiveawayWinners != nil || msg.GiveawayCompleted != nil {
 		message.WithGiveaway = true
 	}
