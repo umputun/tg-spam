@@ -18,6 +18,7 @@ import (
 	"time"
 
 	tbapi "github.com/OvyFlash/telegram-bot-api"
+	cache "github.com/go-pkgz/expirable-cache/v3"
 	"github.com/hashicorp/go-multierror"
 
 	"github.com/umputun/tg-spam/app/bot"
@@ -80,6 +81,8 @@ type TelegramListener struct {
 	chatID          int64
 	adminChatID     int64
 	linkedChannelID int64 // channel linked to the discussion group, resolved at startup
+
+	hamAlbums cache.Cache[string, struct{}] // created on first use, so zero-value listeners keep working
 
 	msgs struct {
 		once sync.Once
@@ -435,6 +438,14 @@ func (l *TelegramListener) procEvents(update tbapi.Update) error {
 		locatorUserID = msg.SenderChat.ID
 		locatorUserName = msg.SenderChat.UserName
 	}
+
+	albumKey := l.hamAlbumKey(update.Message, msg, fromChat, locatorUserID)
+	if l.isHamAlbumSibling(albumKey, update.Message, msg) {
+		log.Printf("[DEBUG] skip caption-less item %d of album %s, its captioned item passed as ham", msg.ID,
+			update.Message.MediaGroupID)
+		return nil
+	}
+
 	if err := l.Locator.AddMessage(ctx, msg.Text, fromChat, locatorUserID, locatorUserName, msg.ID); err != nil {
 		log.Printf("[WARN] failed to add message to locator: %v", err)
 	}
@@ -450,6 +461,9 @@ func (l *TelegramListener) procEvents(update tbapi.Update) error {
 	resp := l.Bot.OnMessage(*msg, false)
 
 	if !resp.Send { // not spam
+		if albumKey != "" && update.Message.EditDate == 0 && strings.TrimSpace(msg.Text) != "" {
+			l.rememberHamAlbum(albumKey)
+		}
 		return nil
 	}
 
@@ -512,6 +526,41 @@ func (l *TelegramListener) procEvents(update tbapi.Update) error {
 		return fmt.Errorf("processing events failed: %w", err)
 	}
 	return nil
+}
+
+// hamAlbumKey keeps the media kind in the key on purpose: a captioned photo must not exempt a caption-less video
+func (l *TelegramListener) hamAlbumKey(m *tbapi.Message, msg *bot.Message, chatID, senderID int64) string {
+	kind := ""
+	switch {
+	case msg.Image != nil:
+		kind = "photo"
+	case msg.WithVideo:
+		kind = "video"
+	}
+	if m.MediaGroupID == "" || kind == "" {
+		return ""
+	}
+	return fmt.Sprintf("%d:%d:%s:%s", chatID, senderID, m.MediaGroupID, kind)
+}
+
+// isHamAlbumSibling exists because the album caption arrives on a separate update, so a standalone check
+// can flag a caption-less item of an album that already passed as ham
+func (l *TelegramListener) isHamAlbumSibling(key string, m *tbapi.Message, msg *bot.Message) bool {
+	if key == "" || l.hamAlbums == nil || m.EditDate != 0 || strings.TrimSpace(msg.Text) != "" {
+		return false
+	}
+	if msg.WithForward || msg.WithExternalReply || msg.WithKeyboard || msg.WithGiveaway || msg.WithContact ||
+		msg.WithSticker || msg.WithDocument || msg.WithAudio || msg.WithVideoNote {
+		return false
+	}
+	return l.hamAlbums.Contains(key)
+}
+
+func (l *TelegramListener) rememberHamAlbum(key string) {
+	if l.hamAlbums == nil {
+		l.hamAlbums = cache.NewCache[string, struct{}]().WithMaxKeys(1000).WithTTL(time.Minute)
+	}
+	l.hamAlbums.Set(key, struct{}{}, time.Minute)
 }
 
 // procSuperReply processes superuser commands (reply) /spam, /ban, /warn

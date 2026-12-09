@@ -202,6 +202,8 @@ By default the image caption threshold equals `--min-msg-len`. Use `--meta.image
 
 This option is disabled by default. If `--meta.video-only` set or `env:META_VIDEO_ONLY` is `true`, the bot will check the message for the presence of any video or video notes. If the message contains videos with text shorter than `--min-msg-len` (default: 50 characters), it will be marked as spam.
 
+Telegram delivers an album as a separate message per item, and the caption is usually on one item only. Once a captioned photo or video from an album passes as ham, later items of the same album and media type from the same sender are not checked at all, by these or any other checks, when they carry no text, are not edits and have nothing attached besides the media (no forward, buttons, document, audio and so on).
+
 **Document only check**
 
 This option is disabled by default. If `--meta.document-only` set or `env:META_DOCUMENT_ONLY` is `true`, the bot will check the message for the presence of any document (file attachment). If the message contains a document with text shorter than `--min-msg-len` (default: 50 characters), it will be marked as spam. A forwarded document is checked the same way, since Telegram delivers the original caption as message text. Note: Telegram also sets the document field for GIFs, so a GIF without a long enough caption is flagged too. Only text the sender wrote counts toward the threshold: quoted and reply-to text is excluded, so replying to a long message does not exempt a caption-less file.
