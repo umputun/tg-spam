@@ -3333,46 +3333,54 @@ func TestTelegramListener_TextlessAttachmentIntake(t *testing.T) {
 
 func TestTelegramListener_AlbumSiblingSkip(t *testing.T) {
 	type item struct {
-		caption    string
-		photo      bool
-		video      bool
-		group      string
-		from       int64
-		senderChat int64
-		edit       bool
-		forward    bool
+		caption       string
+		photo         bool
+		video         bool
+		group         string
+		from          int64
+		senderChat    int64
+		edit          bool
+		forward       bool
+		externalReply bool
+		spam          bool
 	}
+	hamPhoto := item{caption: "look at this", photo: true, group: "g1", from: 456}
+	bare := item{photo: true, group: "g1", from: 456}
 	tests := []struct {
 		name        string
-		first       item
-		firstSpam   bool
-		second      item
+		items       []item
 		wantChecked bool
 	}{
-		{name: "captioned photo album, caption-less sibling skipped", first: item{caption: "look at this", photo: true, group: "g1", from: 456},
-			second: item{photo: true, group: "g1", from: 456}, wantChecked: false},
-		{name: "captioned video album, caption-less sibling skipped", first: item{caption: "look at this", video: true, group: "g1", from: 456},
-			second: item{video: true, group: "g1", from: 456}, wantChecked: false},
-		{name: "spam first item, sibling checked", first: item{caption: "buy now", photo: true, group: "g1", from: 456}, firstSpam: true,
-			second: item{photo: true, group: "g1", from: 456}, wantChecked: true},
-		{name: "caption-less first item, sibling checked", first: item{photo: true, group: "g1", from: 456},
-			second: item{photo: true, group: "g1", from: 456}, wantChecked: true},
-		{name: "other media group, checked", first: item{caption: "look at this", photo: true, group: "g1", from: 456},
-			second: item{photo: true, group: "g2", from: 456}, wantChecked: true},
-		{name: "other sender, checked", first: item{caption: "look at this", photo: true, group: "g1", from: 456},
-			second: item{photo: true, group: "g1", from: 457}, wantChecked: true},
-		{name: "other sender chat, checked", first: item{caption: "look at this", photo: true, group: "g1", from: 456, senderChat: -100777},
-			second: item{photo: true, group: "g1", from: 456, senderChat: -100778}, wantChecked: true},
-		{name: "photo caption does not exempt video", first: item{caption: "look at this", photo: true, group: "g1", from: 456},
-			second: item{video: true, group: "g1", from: 456}, wantChecked: true},
-		{name: "edited sibling checked", first: item{caption: "look at this", photo: true, group: "g1", from: 456},
-			second: item{photo: true, group: "g1", from: 456, edit: true}, wantChecked: true},
-		{name: "forwarded sibling checked", first: item{caption: "look at this", photo: true, group: "g1", from: 456},
-			second: item{photo: true, group: "g1", from: 456, forward: true}, wantChecked: true},
-		{name: "sibling with own caption checked", first: item{caption: "look at this", photo: true, group: "g1", from: 456},
-			second: item{caption: "and this", photo: true, group: "g1", from: 456}, wantChecked: true},
-		{name: "no media group, checked", first: item{caption: "look at this", photo: true, from: 456},
-			second: item{photo: true, from: 456}, wantChecked: true},
+		{name: "captioned photo album, caption-less sibling skipped", items: []item{hamPhoto, bare}, wantChecked: false},
+		{name: "captioned video album, caption-less sibling skipped",
+			items:       []item{{caption: "look at this", video: true, group: "g1", from: 456}, {video: true, group: "g1", from: 456}},
+			wantChecked: false},
+		{name: "spam first item, sibling checked", items: []item{{caption: "buy now", photo: true, group: "g1", from: 456, spam: true}, bare},
+			wantChecked: true},
+		{name: "spam item after ham item, sibling checked",
+			items: []item{hamPhoto, {caption: "buy now", photo: true, group: "g1", from: 456, spam: true}, bare}, wantChecked: true},
+		{name: "spam video after ham photo, photo sibling checked",
+			items: []item{hamPhoto, {caption: "buy now", video: true, group: "g1", from: 456, spam: true}, bare}, wantChecked: true},
+		{name: "ham item after spam item, sibling checked",
+			items: []item{hamPhoto, {caption: "buy now", photo: true, group: "g1", from: 456, spam: true},
+				{caption: "and this", photo: true, group: "g1", from: 456}, bare}, wantChecked: true},
+		{name: "caption-less first item, sibling checked", items: []item{bare, bare}, wantChecked: true},
+		{name: "later ham video replaces photo exemption",
+			items: []item{hamPhoto, {caption: "and this", video: true, group: "g1", from: 456}, bare}, wantChecked: true},
+		{name: "other media group, checked", items: []item{hamPhoto, {photo: true, group: "g2", from: 456}}, wantChecked: true},
+		{name: "other sender, checked", items: []item{hamPhoto, {photo: true, group: "g1", from: 457}}, wantChecked: true},
+		{name: "other sender chat, checked",
+			items: []item{{caption: "look at this", photo: true, group: "g1", from: 456, senderChat: -100777},
+				{photo: true, group: "g1", from: 456, senderChat: -100778}}, wantChecked: true},
+		{name: "photo caption does not exempt video", items: []item{hamPhoto, {video: true, group: "g1", from: 456}}, wantChecked: true},
+		{name: "edited sibling checked", items: []item{hamPhoto, {photo: true, group: "g1", from: 456, edit: true}}, wantChecked: true},
+		{name: "forwarded sibling checked", items: []item{hamPhoto, {photo: true, group: "g1", from: 456, forward: true}}, wantChecked: true},
+		{name: "external-reply sibling checked", items: []item{hamPhoto, {photo: true, group: "g1", from: 456, externalReply: true}},
+			wantChecked: true},
+		{name: "sibling with own caption checked", items: []item{hamPhoto, {caption: "and this", photo: true, group: "g1", from: 456}},
+			wantChecked: true},
+		{name: "no media group, checked", items: []item{{caption: "look at this", photo: true, from: 456}, {photo: true, from: 456}},
+			wantChecked: true},
 	}
 
 	toUpdate := func(it item, msgID int) tbapi.Update {
@@ -3399,6 +3407,9 @@ func TestTelegramListener_AlbumSiblingSkip(t *testing.T) {
 		if it.forward {
 			msg.ForwardOrigin = &tbapi.MessageOrigin{Date: time.Now().Unix()}
 		}
+		if it.externalReply {
+			msg.ExternalReply = &tbapi.ExternalReplyInfo{Chat: &tbapi.Chat{ID: -100999}}
+		}
 		return tbapi.Update{Message: msg}
 	}
 
@@ -3408,7 +3419,7 @@ func TestTelegramListener_AlbumSiblingSkip(t *testing.T) {
 			mockAPI := &mocks.TbAPIMock{}
 			botMock := &mocks.BotMock{
 				OnMessageFunc: func(msg bot.Message, checkOnly bool) bot.Response {
-					if tt.firstSpam && msg.ID == 1 {
+					if tt.items[msg.ID-1].spam {
 						return bot.Response{Send: true, Text: "spam"}
 					}
 					return bot.Response{}
@@ -3429,19 +3440,21 @@ func TestTelegramListener_AlbumSiblingSkip(t *testing.T) {
 				chatID:      123,
 			}
 
-			require.NoError(t, l.procEvents(toUpdate(tt.first, 1)))
-			require.NoError(t, l.procEvents(toUpdate(tt.second, 2)))
+			for i, it := range tt.items {
+				require.NoError(t, l.procEvents(toUpdate(it, i+1)))
+			}
 
+			calls := botMock.OnMessageCalls()
+			last := len(tt.items)
 			if !tt.wantChecked {
-				require.Len(t, botMock.OnMessageCalls(), 1)
-				assert.Equal(t, 1, botMock.OnMessageCalls()[0].Msg.ID)
+				require.Len(t, calls, last-1)
 				count, err := locator.CountUserMessages(context.Background(), "456")
 				require.NoError(t, err)
-				assert.Equal(t, 1, count, "skipped sibling must not be stored in the locator")
+				assert.Equal(t, last-1, count, "skipped sibling must not be stored in the locator")
 				return
 			}
-			require.Len(t, botMock.OnMessageCalls(), 2)
-			assert.Equal(t, 2, botMock.OnMessageCalls()[1].Msg.ID)
+			require.Len(t, calls, last)
+			assert.Equal(t, last, calls[last-1].Msg.ID)
 		})
 	}
 }
