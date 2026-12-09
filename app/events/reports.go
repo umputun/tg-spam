@@ -527,7 +527,8 @@ func (r *userReports) updateNotificationForAutoBan(reports []storage.Report, ban
 
 // sendReportNotification sends a new admin notification for user reports
 func (r *userReports) sendReportNotification(ctx context.Context, reports []storage.Report) error {
-	if len(reports) == 0 {
+	// gosec G602 recognizes this inequality as the bound for reports[0]
+	if len(reports) < 1 {
 		return fmt.Errorf("no reports provided")
 	}
 	if r.adminChatID == 0 {
@@ -577,8 +578,8 @@ func (r *userReports) sendReportNotification(ctx context.Context, reports []stor
 
 // updateReportNotification updates existing admin notification when new reports come in after threshold reached
 func (r *userReports) updateReportNotification(_ context.Context, reports []storage.Report) error {
-	// validate reports list
-	if len(reports) == 0 {
+	// gosec G602 recognizes this inequality as the bound for reports[0]
+	if len(reports) < 1 {
 		return fmt.Errorf("reports list is empty")
 	}
 
