@@ -51,7 +51,8 @@ const (
 	infoPrefix         = "!"
 )
 
-// ReportBan a ban message to admin chat with a button to unban the user
+// ReportBan a ban message to admin chat with a button to unban the user.
+// A ban from a testing chat is reported without buttons, since button actions target the primary chat.
 func (a *admin) ReportBan(banUserStr string, msg *bot.Message) {
 	log.Printf("[DEBUG] report to admin chat, ban msgsData for %s, group: %d", banUserStr, a.adminChatID)
 	msgText := msg.Text
@@ -85,6 +86,16 @@ func (a *admin) ReportBan(banUserStr string, msg *bot.Message) {
 	e.span(from, tbapi.MessageEntity{Type: "bold"})
 	e.plain("\n\n")
 	e.untrusted(strings.ReplaceAll(msgText, "\n", " "), a.noLinks)
+	if msg.ChatID != 0 && msg.ChatID != a.primChatID {
+		e.plain("\n\n")
+		e.italic(fmt.Sprintf("in testing chat %d, handle it there", msg.ChatID))
+		tbMsg := tbapi.NewMessage(a.adminChatID, e.text())
+		tbMsg.Entities = e.entities()
+		if _, err := sendEntities(tbMsg, a.tbAPI); err != nil {
+			log.Printf("[WARN] failed to send admin message, %v", err)
+		}
+		return
+	}
 	if err := a.sendWithUnbanMarkup(e, callbackUser, msg.ID); err != nil {
 		log.Printf("[WARN] failed to send admin message, %v", err)
 	}
