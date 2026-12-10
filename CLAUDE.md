@@ -143,6 +143,7 @@
 
 ### Admin Chat Forwards
 - `MsgHandler` (`app/events/admin.go`) rejects a locator match whose `ChatID` is not `primChatID` before any action: rows stored from `TestingIDs` chats carry that chat's message ids. It returns an error instead of using `msgHandlerFallback`, which bans `fwdID`
+- Admin-chat ban buttons carry only `userID:msgID` and every callback (unban, ban confirm, soft-ban re-ban, `deleteAndBan`) acts on `primChatID`. `ReportBan` therefore sends a ban from a `TestingIDs` chat (`msg.ChatID != 0 && != primChatID`) without buttons, with an italic `in testing chat <id>, handle it there` note. A new button that acts on a chat needs the same guard or the chat id in its callback data
 - Never require `fwdID == info.UserID`. `ForwardOrigin` names the original author, so for spam that is itself a forward `fwdID` is that author and the located sender is the spammer. The same-text ambiguity inside the main group is accepted
 
 ### Report Command Routing
