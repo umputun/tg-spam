@@ -247,10 +247,12 @@ type FilesSettings struct {
 
 // MessageSettings contains message customization settings
 type MessageSettings struct {
-	Startup string `json:"startup" yaml:"startup" db:"message_startup"`
-	Spam    string `json:"spam" yaml:"spam" db:"message_spam"`
-	Dry     string `json:"dry" yaml:"dry" db:"message_dry"`
-	Warn    string `json:"warn" yaml:"warn" db:"message_warn"`
+	Startup       string `json:"startup" yaml:"startup" db:"message_startup"`
+	Spam          string `json:"spam" yaml:"spam" db:"message_spam"`
+	Dry           string `json:"dry" yaml:"dry" db:"message_dry"`
+	Warn          string `json:"warn" yaml:"warn" db:"message_warn"`
+	Unban         string `json:"unban" yaml:"unban" db:"message_unban"`
+	UsernameLabel string `json:"username_label" yaml:"username_label" db:"message_username_label"`
 }
 
 // ServerSettings contains web server settings
@@ -466,6 +468,7 @@ var zeroAwarePaths = map[string]bool{
 	"CAS.API":                 true, // lib/tgspam/detector.go Check (!= ""): empty disables CAS
 	"Meta.ImageTextLen":       true, // app/main.go image-only wiring (> 0): 0 falls back to MinMsgLen
 	"ProhibitedLangs":         true, // lib/tgspam/detector.go:276 (len > 0): empty disables
+	"Message.Unban":           true, // app/events/admin.go:1085 (!= ""): empty disables
 }
 
 // ApplyDefaults fills zero-valued fields in s with the corresponding values from

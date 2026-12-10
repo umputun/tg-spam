@@ -246,6 +246,8 @@ func TestAdmin_extractUsername(t *testing.T) {
 		{name: "join rendered", banMessage: "permanently banned Green Shop (42) on join by lua-names", expectedResult: "Green Shop"},
 		{name: "ban with restricted in body", banMessage: "permanently banned @spammer (42)\n\nrestricted foo (123) text",
 			expectedResult: "@spammer"},
+		{name: "valid format but a parsable link is in the body", banMessage: "**permanently banned {200312168 umputun Umputun U}**\n\n[John_Doe](tg://user?id=123456)", expectedResult: "umputun"},
+		{name: "invalid format but a parsable link is in the body", banMessage: "permanently banned John_Doe some message text\n\n[John_Doe](tg://user?id=123456)", expectError: true},
 		{name: "invalid format", banMessage: "permanently banned John_Doe some message text", expectError: true},
 	}
 
@@ -3777,6 +3779,354 @@ func TestAdmin_ModerationOutcome(t *testing.T) {
 			assert.Contains(t, (*e.events)[noticeAt], tt.wantOutcome)
 			if tt.forward && !tt.found {
 				assert.Contains(t, (*e.events)[len(*e.events)-1], "needs manual deletion")
+			}
+		})
+	}
+}
+
+func TestAdmin_CallbackUnbanConfirmed_UnbanMessageForUser(t *testing.T) {
+	cases := []struct {
+		name          string
+		wantSent      bool
+		wantLabel     string // won't be checked unless wantSent is true
+		userID        int64
+		banMsg        string // the one in the callback, i.e. what admin sees in the admin chat
+		usernameLabel string
+		unbanMsg      string
+		trainingMode  bool
+		dry           bool
+	}{
+		{
+			name:          "message sent with username as unbanMsg is present",
+			wantSent:      true,
+			wantLabel:     "@john_doe",
+			userID:        1,
+			banMsg:        "permanently banned @john_doe (%d)\n\nsomething",
+			usernameLabel: "User",
+			unbanMsg:      "Sorry",
+			trainingMode:  false,
+			dry:           false,
+		},
+		{
+			name:          "message sent with username as unbanMsg is present but username label is not default",
+			wantSent:      true,
+			wantLabel:     "@john_doe",
+			userID:        1,
+			banMsg:        "permanently banned @john_doe (%d)\n\nsomething",
+			usernameLabel: "Subscriber",
+			unbanMsg:      "Sorry",
+			trainingMode:  false,
+			dry:           false,
+		},
+		{
+			name:          "message sent with username as unbanMsg is present but username label is empty",
+			wantSent:      true,
+			wantLabel:     "@john_doe",
+			userID:        1,
+			banMsg:        "permanently banned @john_doe (%d)\n\nsomething",
+			usernameLabel: "",
+			unbanMsg:      "Sorry",
+			trainingMode:  false,
+			dry:           false,
+		},
+		{
+			name:          "message sent with username when another username is present in the ban message body",
+			wantSent:      true,
+			wantLabel:     "@john_doe",
+			userID:        1,
+			banMsg:        "permanently banned @john_doe (%d)\n\n@spammer_id (123)",
+			usernameLabel: "User",
+			unbanMsg:      "Sorry",
+			trainingMode:  false,
+			dry:           false,
+		},
+		{
+			name:          "message sent with username when another username is present in the body in another format",
+			wantSent:      true,
+			wantLabel:     "@john_doe",
+			userID:        1,
+			banMsg:        "permanently banned @john_doe (%d)\n\n[channelname](https://t.me/channelname)",
+			usernameLabel: "User",
+			unbanMsg:      "Sorry",
+			trainingMode:  false,
+			dry:           false,
+		},
+		{
+			name:          "message sent with username in the plain format",
+			wantSent:      true,
+			wantLabel:     "john_doe",
+			userID:        1,
+			banMsg:        "permanently banned {%d john_doe John Doe}\n\nsomewhere",
+			usernameLabel: "User",
+			unbanMsg:      "Sorry",
+			trainingMode:  false,
+			dry:           false,
+		},
+		{
+			name:          "message sent with username when username is in the plain format and another username is present in another format",
+			wantSent:      true,
+			wantLabel:     "john_doe",
+			userID:        1,
+			banMsg:        "permanently banned {%d john_doe John Doe}\n\n[channelname](https://t.me/channelname)",
+			usernameLabel: "User",
+			unbanMsg:      "Sorry",
+			trainingMode:  false,
+			dry:           false,
+		},
+		{
+			name:          "message sent with username when another username is in the markdown format",
+			wantSent:      true,
+			wantLabel:     "john_doe",
+			userID:        1,
+			banMsg:        "permanently banned [john_doe](https://t.me/channelname)\n\nsomething %d",
+			usernameLabel: "User",
+			unbanMsg:      "Sorry",
+			trainingMode:  false,
+			dry:           false,
+		},
+		{
+			name:          "message sent with multiword non-username name when no username is available",
+			wantSent:      true,
+			wantLabel:     "John Doe",
+			userID:        1,
+			banMsg:        "permanently banned John Doe (%d)\n\nsomewhere",
+			usernameLabel: "User",
+			unbanMsg:      "Sorry",
+			trainingMode:  false,
+			dry:           false,
+		},
+		{
+			name:          "message sent with multiword non username name when no username is available and another username is in the ban message",
+			wantSent:      true,
+			wantLabel:     "John Doe",
+			userID:        1,
+			banMsg:        "permanently banned John Doe (%d)\n\n@spammer_id (123)",
+			usernameLabel: "User",
+			unbanMsg:      "Sorry",
+			trainingMode:  false,
+			dry:           false,
+		},
+		{
+			name:          "message sent with placeholder",
+			wantSent:      true,
+			wantLabel:     "User",
+			userID:        1,
+			banMsg:        "permanently banned id:%d\n\nsomething",
+			usernameLabel: "User",
+			unbanMsg:      "Sorry",
+			trainingMode:  false,
+			dry:           false,
+		},
+		{
+			name:          "message sent with another placeholder",
+			wantSent:      true,
+			wantLabel:     "Subscriber",
+			userID:        1,
+			banMsg:        "permanently banned id:%d\n\nsomething",
+			usernameLabel: "Subscriber",
+			unbanMsg:      "Sorry",
+			trainingMode:  false,
+			dry:           false,
+		},
+		{
+			name:          "message sent with the most default placeholder",
+			wantSent:      true,
+			wantLabel:     "User",
+			userID:        1,
+			banMsg:        "permanently banned id:%d\n\nsomething",
+			usernameLabel: "",
+			unbanMsg:      "Sorry",
+			trainingMode:  false,
+			dry:           false,
+		},
+		{
+			name:          "message sent with the default placeholder when another username is present in the ban message body",
+			wantSent:      true,
+			wantLabel:     "User",
+			userID:        1,
+			banMsg:        "permanently banned id:%d\n\n@spammer_id (123)",
+			usernameLabel: "User",
+			unbanMsg:      "Sorry",
+			trainingMode:  false,
+			dry:           false,
+		},
+		{
+			name:          "message sent with the default placeholder when another username is present in another format",
+			wantSent:      true,
+			wantLabel:     "User",
+			userID:        1,
+			banMsg:        "permanently banned id:%d\n\n[channelname](https://t.me/channelname)",
+			usernameLabel: "User",
+			unbanMsg:      "Sorry",
+			trainingMode:  false,
+			dry:           false,
+		},
+		{
+			name:          "no message sent because no unbanMsg",
+			wantSent:      false,
+			wantLabel:     "@john_doe",
+			userID:        1,
+			banMsg:        "permanently banned @john_doe (%d)\n\nsomething",
+			usernameLabel: "User",
+			unbanMsg:      "",
+			trainingMode:  false,
+			dry:           false,
+		},
+		{
+			name:          "no message sent because negative user ID (channel)",
+			wantSent:      false,
+			wantLabel:     "",
+			userID:        -1,
+			banMsg:        "permanently banned @john_doe (%d)\n\nsomething",
+			usernameLabel: "User",
+			unbanMsg:      "Sorry",
+			trainingMode:  false,
+			dry:           false,
+		},
+		{
+			name:          "no message sent because negative user ID and no unbanMsg",
+			wantSent:      false,
+			wantLabel:     "",
+			userID:        -1,
+			banMsg:        "permanently banned @john_doe (%d)\n\nsomething",
+			usernameLabel: "User",
+			unbanMsg:      "",
+			trainingMode:  false,
+			dry:           false,
+		},
+		{
+			name:          "no message sent because training mode",
+			wantSent:      false,
+			wantLabel:     "@john_doe",
+			userID:        1,
+			banMsg:        "permanently banned @john_doe (%d)\n\nsomething",
+			usernameLabel: "User",
+			unbanMsg:      "Sorry",
+			trainingMode:  true,
+			dry:           false,
+		},
+		{
+			name:          "no message sent because training mode and no unbanMsg",
+			wantSent:      false,
+			wantLabel:     "@john_doe",
+			userID:        1,
+			banMsg:        "permanently banned @john_doe (%d)\n\nsomething",
+			usernameLabel: "User",
+			unbanMsg:      "",
+			trainingMode:  true,
+			dry:           false,
+		},
+		{
+			name:          "no message sent because dry mode",
+			wantSent:      false,
+			wantLabel:     "@john_doe",
+			userID:        1,
+			banMsg:        "permanently banned @john_doe (%d)\n\nsomething",
+			usernameLabel: "User",
+			unbanMsg:      "Sorry",
+			trainingMode:  false,
+			dry:           true,
+		},
+		{
+			name:          "no message sent because dry mode and no unbanMsg",
+			wantSent:      false,
+			wantLabel:     "@john_doe",
+			userID:        1,
+			banMsg:        "permanently banned @john_doe (%d)\n\nsomething",
+			usernameLabel: "User",
+			unbanMsg:      "",
+			trainingMode:  false,
+			dry:           true,
+		},
+		{
+			name:          "no message sent because dry and training modes",
+			wantSent:      false,
+			wantLabel:     "@john_doe",
+			userID:        1,
+			banMsg:        "permanently banned @john_doe (%d)\n\nsomething",
+			usernameLabel: "User",
+			unbanMsg:      "Sorry",
+			trainingMode:  true,
+			dry:           true,
+		},
+		{
+			name:          "no message sent because dry and training modes and no unbanMsg",
+			wantSent:      false,
+			wantLabel:     "@john_doe",
+			userID:        1,
+			banMsg:        "permanently banned @john_doe (%d)\n\nsomething",
+			usernameLabel: "User",
+			unbanMsg:      "",
+			trainingMode:  true,
+			dry:           true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mockAPI := &mocks.TbAPIMock{
+				SendFunc:    func(c tbapi.Chattable) (tbapi.Message, error) { return tbapi.Message{}, nil },
+				RequestFunc: func(c tbapi.Chattable) (*tbapi.APIResponse, error) { return &tbapi.APIResponse{Ok: true}, nil },
+			}
+			adm := &admin{
+				tbAPI: mockAPI,
+				bot: &mocks.BotMock{
+					UpdateHamFunc:       func(msg string) error { return nil },
+					AddApprovedUserFunc: func(id int64, name string) error { return nil },
+				},
+				locator: &mocks.LocatorMock{
+					SpamFunc: func(ctx context.Context, userID int64) (storage.SpamData, bool) {
+						return storage.SpamData{}, false
+					},
+				},
+				primChatID:    12345,
+				usernameLabel: tc.usernameLabel,
+				unbanMsg:      tc.unbanMsg,
+				trainingMode:  tc.trainingMode,
+				dry:           tc.dry,
+			}
+
+			query := &tbapi.CallbackQuery{
+				ID:   "cbid",
+				Data: fmt.Sprintf("%d:0", tc.userID),
+				Message: &tbapi.Message{
+					MessageID: 2,
+					Chat:      tbapi.Chat{ID: 999},
+					Text:      fmt.Sprintf(tc.banMsg, tc.userID),
+					From:      &tbapi.User{UserName: "bot"},
+				},
+				From: &tbapi.User{UserName: "admin1", ID: 2},
+			}
+
+			require.NoError(t, adm.callbackUnbanConfirmed(query))
+			sent := mockAPI.SendCalls()
+
+			msgs := []tbapi.MessageConfig{}
+			for _, call := range sent {
+				if mc, ok := call.C.(tbapi.MessageConfig); ok && mc.ChatID == 12345 {
+					msgs = append(msgs, mc)
+				}
+			}
+
+			if tc.wantSent {
+				require.Len(t, msgs, 1, "Expect only one message (the unban) sent to the channel chat")
+
+				expectedMsg := tc.wantLabel + "\n" + tc.unbanMsg
+				expectedLink := fmt.Sprintf("tg://user?id=%d", tc.userID)
+				expectedLinkLength := len(tc.wantLabel)
+
+				msg := msgs[0]
+
+				require.Equal(t, expectedMsg, msg.Text)
+				require.Len(t, msg.Entities, 1, "Expect one entity")
+
+				ent := msg.Entities[0]
+				require.Equal(t, "text_link", ent.Type)
+				require.Equal(t, 0, ent.Offset)
+				require.Equal(t, expectedLinkLength, ent.Length)
+				require.Equal(t, expectedLink, ent.URL)
+			} else {
+				require.Empty(t, msgs, "Expect no messages sent to the channel chat all")
 			}
 		})
 	}

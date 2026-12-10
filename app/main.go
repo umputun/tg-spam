@@ -216,10 +216,12 @@ type options struct {
 	AggressiveCleanupLimit int  `long:"aggressive-cleanup-limit" env:"AGGRESSIVE_CLEANUP_LIMIT" default:"100" description:"max messages to delete in aggressive cleanup mode"`
 
 	Message struct {
-		Startup string `long:"startup" env:"STARTUP" default:"" description:"startup message"`
-		Spam    string `long:"spam" env:"SPAM" default:"this is spam" description:"spam message"`
-		Dry     string `long:"dry" env:"DRY" default:"this is spam (dry mode)" description:"spam dry message"`
-		Warn    string `long:"warn" env:"WARN" default:"You've violated our rules and this is your first and last warning. Further violations will lead to permanent access denial. Stay compliant or face the consequences!" description:"warning message"`
+		Startup       string `long:"startup" env:"STARTUP" default:"" description:"startup message"`
+		Spam          string `long:"spam" env:"SPAM" default:"this is spam" description:"spam message"`
+		Dry           string `long:"dry" env:"DRY" default:"this is spam (dry mode)" description:"spam dry message"`
+		Warn          string `long:"warn" env:"WARN" default:"You've violated our rules and this is your first and last warning. Further violations will lead to permanent access denial. Stay compliant or face the consequences!" description:"warning message"`
+		Unban         string `long:"unban" env:"UNBAN" default:"" description:"message sent in the chat to the unbanned user"`
+		UsernameLabel string `long:"username-label" env:"USERNAME_LABEL" default:"User" description:"used in public messages when bot fails to extract username to mention"`
 	} `group:"message" namespace:"message" env-namespace:"MESSAGE"`
 
 	Server struct {
@@ -521,6 +523,8 @@ func execute(ctx context.Context, settings *config.Settings, reloadNormalize fun
 		Bot:                 spamBot,
 		StartupMsg:          settings.Message.Startup,
 		WarnMsg:             settings.Message.Warn,
+		UnbanMsg:            settings.Message.Unban,
+		UsernameLabel:       settings.Message.UsernameLabel,
 		NoSpamReply:         settings.NoSpamReply,
 		SuppressJoinMessage: settings.SuppressJoinMessage,
 		DeleteJoinMessages:  settings.Delete.JoinMessages,

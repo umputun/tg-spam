@@ -37,6 +37,8 @@ type admin struct {
 	softBan                bool // if true, the user not banned automatically, but only restricted
 	dry                    bool
 	warnMsg                string
+	unbanMsg               string
+	usernameLabel          string
 	aggressiveCleanup      bool
 	aggressiveCleanupLimit int
 	warnings               Warnings      // storage for /warn records, used by DirectWarnReport auto-ban path
@@ -999,7 +1001,8 @@ func (a *admin) callbackBanConfirmed(query *tbapi.CallbackQuery) error {
 
 // callbackUnbanConfirmed handles the callback when user unbanned.
 // it clears the keyboard and updates the message text with confirmation of unban.
-// also it unbans the user, adds it to the approved list and updates ham samples with the original message.
+// also it unbans the user, adds it to the approved list, updates ham samples with the original message,
+// and if configured, it sends the unban message to the concerned user in the moderated chat
 // callback data: userID:msgID
 func (a *admin) callbackUnbanConfirmed(query *tbapi.CallbackQuery) error {
 	callbackData := query.Data
@@ -1078,6 +1081,27 @@ func (a *admin) callbackUnbanConfirmed(query *tbapi.CallbackQuery) error {
 	if _, err := sendEntities(editMsg, a.tbAPI); err != nil {
 		return fmt.Errorf("failed to edit message, chatID:%d, msgID:%d, %w", chatID, query.Message.MessageID, err)
 	}
+
+	if !a.trainingMode && !a.dry && a.unbanMsg != "" && userID > 0 {
+		unbanName := a.usernameLabel
+		if name != "" {
+			unbanName = name
+		} else if unbanName == "" {
+			unbanName = "User"
+		}
+
+		e := &entityText{}
+		e.link(unbanName, fmt.Sprintf("tg://user?id=%d", userID))
+		e.plain("\n" + a.unbanMsg)
+
+		newMsg := tbapi.NewMessage(a.primChatID, e.text())
+		newMsg.Entities = e.entities()
+
+		if _, err := sendEntities(newMsg, a.tbAPI); err != nil {
+			log.Printf("[WARN] failed to send unban message: %v", err)
+		}
+	}
+
 	return nil
 }
 
@@ -1279,17 +1303,20 @@ func (a *admin) sendWithUnbanMarkup(e *entityText, user bot.User, msgID int) err
 }
 
 // extractUsername tries to extract the username from a ban message.
+// only the first line of the message is parsed
 // supports tg://user markdown links, t.me channel links, plain channel name+ID, and plain {id name...} format.
 func (a *admin) extractUsername(text string) (string, error) {
+	usernameLine, _, _ := strings.Cut(text, "\n")
+
 	// regex for markdown format: [username](tg://user?id=123456)
 	markdownRegex := regexp.MustCompile(`\[(.*?)\]\(tg://user\?id=\d+\)`)
-	if matches := markdownRegex.FindStringSubmatch(text); len(matches) > 1 {
+	if matches := markdownRegex.FindStringSubmatch(usernameLine); len(matches) > 1 {
 		return matches[1], nil
 	}
 
 	// regex for t.me channel link format: [channelname](https://t.me/channelname)
 	tmeRegex := regexp.MustCompile(`\[(.*?)\]\(https://t\.me/\S+\)`)
-	if matches := tmeRegex.FindStringSubmatch(text); len(matches) > 1 {
+	if matches := tmeRegex.FindStringSubmatch(usernameLine); len(matches) > 1 {
 		return matches[1], nil
 	}
 
@@ -1297,13 +1324,13 @@ func (a *admin) extractUsername(text string) (string, error) {
 	// "restricted @user (123)" line of a soft-ban notification.
 	// uses (.+?) to handle multi-word channel titles like "Spam News Channel"
 	plainChannelRegex := regexp.MustCompile(`(?:permanently banned|restricted) (.+?) \(-?\d+\)`)
-	if matches := plainChannelRegex.FindStringSubmatch(text); len(matches) > 1 {
+	if matches := plainChannelRegex.FindStringSubmatch(usernameLine); len(matches) > 1 {
 		return matches[1], nil
 	}
 
 	// regex for plain format: {200312168 umputun Umputun U}
 	plainRegex := regexp.MustCompile(`\{\d+ (\S+) .+?\}`)
-	if matches := plainRegex.FindStringSubmatch(text); len(matches) > 1 {
+	if matches := plainRegex.FindStringSubmatch(usernameLine); len(matches) > 1 {
 		return matches[1], nil
 	}
 
