@@ -105,6 +105,34 @@ func TestAdmin_reportBan(t *testing.T) {
 		sentText := mockAPI.SendCalls()[0].C.(tbapi.MessageConfig).Text
 		assert.Equal(t, "permanently banned spammer\n\nСпасибо!! Бесплатный VPN для Telegram", sentText)
 	})
+
+	t.Run("primary chat message keeps buttons", func(t *testing.T) {
+		mockAPI.ResetCalls()
+		prim := admin{tbAPI: mockAPI, adminChatID: 123, primChatID: 100}
+		prim.ReportBan("testUser", &bot.Message{From: bot.User{ID: 456}, ChatID: 100, Text: "spam"})
+
+		require.Len(t, mockAPI.SendCalls(), 1)
+		sent := mockAPI.SendCalls()[0].C.(tbapi.MessageConfig)
+		assert.Equal(t, "permanently banned testUser\n\nspam", sent.Text)
+		assert.NotNil(t, sent.ReplyMarkup)
+	})
+
+	// regression: testing-chat ban buttons unbanned and deleted messages in the primary chat
+	t.Run("testing chat message has no buttons", func(t *testing.T) {
+		mockAPI.ResetCalls()
+		prim := admin{tbAPI: mockAPI, adminChatID: 123, primChatID: 100}
+		prim.ReportBan("testUser", &bot.Message{From: bot.User{ID: 456}, ChatID: 200, Text: "spam"})
+
+		require.Len(t, mockAPI.SendCalls(), 1)
+		sent := mockAPI.SendCalls()[0].C.(tbapi.MessageConfig)
+		assert.Equal(t, "permanently banned testUser\n\nspam\n\nin testing chat 200, handle it there", sent.Text)
+		assert.Nil(t, sent.ReplyMarkup)
+		assert.Equal(t, []tbapi.MessageEntity{
+			{Type: "bold", Offset: 0, Length: 27},
+			{Type: "text_link", Offset: 19, Length: 8, URL: "tg://user?id=456"},
+			{Type: "italic", Offset: 35, Length: 36},
+		}, sent.Entities)
+	})
 }
 
 func TestAdmin_getCleanMessage(t *testing.T) {
