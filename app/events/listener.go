@@ -54,6 +54,8 @@ type TelegramListener struct {
 	TestingIDs              []int64       // list of chat IDs to test the bot
 	StartupMsg              string        // message to send on startup to the primary chat
 	WarnMsg                 string        // message to send on warning
+	UnbanMsg                string        // message sent in the chat to the unbanned user
+	UsernameLabel           string        // used in public messages when bot fails to extract username to mention
 	NoSpamReply             bool          // do not reply on spam messages in the primary chat
 	SuppressJoinMessage     bool          // delete join message when kick out user
 	DeleteJoinMessages      bool          // delete join messages immediately
@@ -158,7 +160,8 @@ func (l *TelegramListener) Do(ctx context.Context) error {
 	l.adminHandler = &admin{
 		tbAPI: l.TbAPI, bot: l.Bot, locator: l.Locator, superUsers: l.SuperUsers,
 		primChatID: l.chatID, linkedChannelID: l.linkedChannelID, adminChatID: l.adminChatID,
-		trainingMode: l.TrainingMode, softBan: l.SoftBanMode, dry: l.Dry, warnMsg: l.WarnMsg,
+		trainingMode: l.TrainingMode, softBan: l.SoftBanMode, dry: l.Dry,
+		warnMsg: l.WarnMsg, unbanMsg: l.UnbanMsg, usernameLabel: l.UsernameLabel,
 		aggressiveCleanup: l.AggressiveCleanup, aggressiveCleanupLimit: l.AggressiveCleanupLimit,
 		warnings: l.Warnings, warnThreshold: l.WarnThreshold, warnWindow: l.WarnWindow, noLinks: l.NoLinks,
 	}

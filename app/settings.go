@@ -168,10 +168,12 @@ func optToSettings(opts options) *config.Settings {
 		},
 
 		Message: config.MessageSettings{
-			Startup: opts.Message.Startup,
-			Spam:    opts.Message.Spam,
-			Dry:     opts.Message.Dry,
-			Warn:    opts.Message.Warn,
+			Startup:       opts.Message.Startup,
+			Spam:          opts.Message.Spam,
+			Dry:           opts.Message.Dry,
+			Warn:          opts.Message.Warn,
+			Unban:         opts.Message.Unban,
+			UsernameLabel: opts.Message.UsernameLabel,
 		},
 
 		Server: config.ServerSettings{

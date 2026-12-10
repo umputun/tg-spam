@@ -53,11 +53,16 @@ As long as theses two parameters are set, the bot will work. Remember to add the
 
 There are some important customizations available:
 
-- messages the bot is sending. There are three messages user may want to customize:
+- messages the bot is sending. There are several messages user may want to customize:
 
   - `--message.startup=, [$MESSAGE_STARTUP]` - message sent to the group when bot is started, can be empty
   - `--message.spam=, [$MESSAGE_SPAM]` - message sent to the group when spam detected, optional
   - `--message.dry=, [$MESSAGE_DRY]` - message sent to the group when spam detected in dry mode
+  - `--message.unban=, [$MESSAGE_UNBAN]` - the bot sends this message publicly addressing the unbanned user, optional
+
+- Additionally, you may want to customize the labels (customizable parts of messages) used in messages:
+
+  - `--message.username-label=, [$MESSAGE_USERNAME_LABEL]` - used in public messages (like unban) when bot fails to extract username to mention (default: "User")
 
 By default, the bot reports back to the group with the message `this is spam` and `this is spam (dry mode)` for dry mode. In non-dry mode, the bot will delete the spam message and ban the user permanently. It is possible to suppress those reports with `--no-spam-reply, [$NO_SPAM_REPLY]` parameter.
 
@@ -848,6 +853,8 @@ message:
       --message.spam=                   spam message (default: this is spam) [$MESSAGE_SPAM]
       --message.dry=                    spam dry message (default: this is spam (dry mode)) [$MESSAGE_DRY]
       --message.warn=                   warning message (default: You've violated our rules and this is your first and last warning. Further violations will lead to permanent access denial. Stay compliant or face the consequences!) [$MESSAGE_WARN]
+      --message.unban=                  message sent in the chat to the unbanned user [$MESSAGE_UNBAN]
+      --message.username-label=         used in public messages when bot fails to extract username to mention (default: User) [$MESSAGE_USERNAME_LABEL]
 
 server:
       --server.enabled                  enable web server [$SERVER_ENABLED]
@@ -876,6 +883,7 @@ Available commands:
 - `--first-messages-count` - defines how many messages to check for spam. By default, the bot checks only the first message from a given user. However, in some cases, it is useful to check more than one message. For example, if the observed spam starts with a few non-spam messages, the bot will not be able to detect it. Setting this parameter to a higher value will allow the bot to detect such spam. Note: this parameter is ignored if `--paranoid` mode is enabled. Also note that only messages meeting the minimum length requirement (`--min-msg-len`) count towards this limit, preventing users from bypassing detection by sending multiple short messages.
 - `--training` - if set, the bot will not ban users and delete messages but will learn from them. This is useful for training purposes.
 - `--soft-ban` - if set, the bot will restrict user actions but won't ban. This is useful for chats where the false-positive is hard or costly to recover from. With soft ban, the user won't be removed from the chat but will be restricted in actions. Practically, it means the user won't be able to send messages, but the recovery is easy - just unban the user, and they won't need to rejoin the chat.
+- `--message.unban` - if set, the bot will send a message with the set content to the group chat when the unban is triggered from the admin chat. The bot sends this message only when a user is unbanned, which means no message is sent on channel unbans. This setting is especially useful in the soft-ban mode because the message mentions the concerned user who is never expelled from the group and, thus, is able to see mention notifications there. In the hard-ban mode the banned user doesn't see any notifications since he is not a member of the group anymore; such user sees the message only after rejoining the group. Note that sometimes the bot fails to extract usernames, so use the `--message.username-label` option to define an address suitable for all users in your language (`User` by default). The bot does not send unban messages when it is in dry or training modes.
 - `--disable-admin-spam-forward` - if set to `true`, the bot will not treat messages forwarded to the admin chat as spam.
 - `--admin.no-links` - if set to `true`, the spam text and spam check details in admin chat reports are shown as a code block, so their links are not clickable. See the [Admin chat/group](#admin-chatgroup) section.
 - `--dry` - if set to `true`, the bot will not ban users and delete messages. This is useful for testing purposes.

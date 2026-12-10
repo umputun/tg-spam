@@ -382,7 +382,7 @@ the running process won't pick up the new value through the web UI.
   `Gemini.RetryCount`
 
 **Message templates** (user-facing strings, could reasonably be in UI):
-- `Message.Spam`, `Message.Dry`, `Message.Warn`, `Message.Startup`
+- `Message.Spam`, `Message.Dry`, `Message.Warn`, `Message.Startup`, `Message.Unban`, `Message.UsernameLabel`
   (only the startup-message on/off toggle is in the UI)
 
 **Credentials** (intentionally never UI-editable, managed via CLI/env

@@ -443,6 +443,8 @@ func TestOptToSettings(t *testing.T) {
 		o.Message.Spam = "Spam detected for %s"
 		o.Message.Dry = "Spam detected for %s (dry)"
 		o.Message.Warn = "Warning for %s"
+		o.Message.Unban = "Sorry!"
+		o.Message.UsernameLabel = "Subscriber"
 
 		o.Server.Enabled = true
 		o.Server.ListenAddr = ":9090"
@@ -604,6 +606,8 @@ func TestOptToSettings(t *testing.T) {
 				assert.Equal(t, "Spam detected for %s", settings.Message.Spam)
 				assert.Equal(t, "Spam detected for %s (dry)", settings.Message.Dry)
 				assert.Equal(t, "Warning for %s", settings.Message.Warn)
+				assert.Equal(t, "Sorry!", settings.Message.Unban)
+				assert.Equal(t, "Subscriber", settings.Message.UsernameLabel)
 
 				// server settings (AuthUser removed in this merge; hardcoded to tg-spam elsewhere)
 				assert.True(t, settings.Server.Enabled)
