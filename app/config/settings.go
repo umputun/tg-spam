@@ -251,6 +251,7 @@ type MessageSettings struct {
 	Spam    string `json:"spam" yaml:"spam" db:"message_spam"`
 	Dry     string `json:"dry" yaml:"dry" db:"message_dry"`
 	Warn    string `json:"warn" yaml:"warn" db:"message_warn"`
+	Unban   string `json:"unban" yaml:"unban" db:"message_unban"`
 }
 
 // ServerSettings contains web server settings

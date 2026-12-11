@@ -172,6 +172,7 @@ func optToSettings(opts options) *config.Settings {
 			Spam:    opts.Message.Spam,
 			Dry:     opts.Message.Dry,
 			Warn:    opts.Message.Warn,
+			Unban:   opts.Message.Unban,
 		},
 
 		Server: config.ServerSettings{

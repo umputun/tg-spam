@@ -37,6 +37,7 @@ type admin struct {
 	softBan                bool // if true, the user not banned automatically, but only restricted
 	dry                    bool
 	warnMsg                string
+	unbanMsg               string
 	aggressiveCleanup      bool
 	aggressiveCleanupLimit int
 	warnings               Warnings      // storage for /warn records, used by DirectWarnReport auto-ban path
@@ -1078,6 +1079,15 @@ func (a *admin) callbackUnbanConfirmed(query *tbapi.CallbackQuery) error {
 	if _, err := sendEntities(editMsg, a.tbAPI); err != nil {
 		return fmt.Errorf("failed to edit message, chatID:%d, msgID:%d, %w", chatID, query.Message.MessageID, err)
 	}
+
+	// send unban message to user
+	if a.unbanMsg != "" && userID != 0 {
+		unbanMsg := name + "\n" + a.unbanMsg
+		if err := send(tbapi.NewMessage(a.primChatID, unbanMsg), a.tbAPI); err != nil {
+			log.Printf("[DEBUG] failed to send unban message: %v", err)
+		}
+	}
+
 	return nil
 }
 

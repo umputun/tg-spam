@@ -220,6 +220,7 @@ type options struct {
 		Spam    string `long:"spam" env:"SPAM" default:"this is spam" description:"spam message"`
 		Dry     string `long:"dry" env:"DRY" default:"this is spam (dry mode)" description:"spam dry message"`
 		Warn    string `long:"warn" env:"WARN" default:"You've violated our rules and this is your first and last warning. Further violations will lead to permanent access denial. Stay compliant or face the consequences!" description:"warning message"`
+		Unban   string `long:"unban" env:"UNBAN" default:"" description:"message sent in the chat to the unbanned user"`
 	} `group:"message" namespace:"message" env-namespace:"MESSAGE"`
 
 	Server struct {
@@ -521,6 +522,7 @@ func execute(ctx context.Context, settings *config.Settings, reloadNormalize fun
 		Bot:                 spamBot,
 		StartupMsg:          settings.Message.Startup,
 		WarnMsg:             settings.Message.Warn,
+		UnbanMsg:            settings.Message.Unban,
 		NoSpamReply:         settings.NoSpamReply,
 		SuppressJoinMessage: settings.SuppressJoinMessage,
 		DeleteJoinMessages:  settings.Delete.JoinMessages,

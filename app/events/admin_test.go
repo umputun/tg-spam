@@ -3781,3 +3781,66 @@ func TestAdmin_ModerationOutcome(t *testing.T) {
 		})
 	}
 }
+
+func TestAdmin_CallbackUnbanConfirmed_UnbanMessageForUser(t *testing.T) {
+	cases := []struct {
+		name     string
+		unbanMsg string
+	}{
+		{"unbanMsg not set, does not send", ""},
+		{"unbanMsg set, sends message", "Sorry user, you've just got unbanned. Btw, the admin has just passed the unban test!"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mockAPI := &mocks.TbAPIMock{
+				SendFunc:    func(c tbapi.Chattable) (tbapi.Message, error) { return tbapi.Message{}, nil },
+				RequestFunc: func(c tbapi.Chattable) (*tbapi.APIResponse, error) { return &tbapi.APIResponse{Ok: true}, nil },
+			}
+			adm := &admin{
+				tbAPI: mockAPI,
+				bot: &mocks.BotMock{
+					UpdateHamFunc:       func(msg string) error { return nil },
+					AddApprovedUserFunc: func(id int64, name string) error { return nil },
+				},
+				locator: &mocks.LocatorMock{
+					SpamFunc: func(ctx context.Context, userID int64) (storage.SpamData, bool) {
+						return storage.SpamData{}, false
+					},
+				},
+				primChatID: 12345,
+				unbanMsg:   tc.unbanMsg,
+			}
+			query := &tbapi.CallbackQuery{
+				ID:   "cbid",
+				Data: "555:0",
+				Message: &tbapi.Message{
+					MessageID: 2,
+					Chat:      tbapi.Chat{ID: 999},
+					Text:      "permanently banned @john_doe (555)\n\nsomething",
+					From:      &tbapi.User{UserName: "bot"},
+				},
+				From: &tbapi.User{UserName: "admin1", ID: 1},
+			}
+
+			require.NoError(t, adm.callbackUnbanConfirmed(query))
+			sent := mockAPI.SendCalls()
+
+			count := 0
+			for _, call := range sent {
+				if mc, ok := call.C.(tbapi.MessageConfig); ok &&
+					mc.ChatID == 12345 &&
+					strings.Contains(mc.Text, "@john_doe") &&
+					strings.Contains(mc.Text, "Btw, the admin has just passed the unban test!") {
+					count++
+				}
+			}
+
+			if tc.unbanMsg != "" {
+				require.Equal(t, 1, count, "Expected exactly one group unban message")
+			} else {
+				require.Equal(t, 0, count, "No group unban message should be sent")
+			}
+		})
+	}
+}
