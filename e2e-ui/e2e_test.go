@@ -109,8 +109,8 @@ func TestMain(m *testing.M) {
 		slowMo = 50 // slow down visible browser for easier observation
 	}
 	browser, err = pw.Chromium.Launch(playwright.BrowserTypeLaunchOptions{
-		Headless: playwright.Bool(headless),
-		SlowMo:   playwright.Float(slowMo),
+		Headless: new(headless),
+		SlowMo:   new(slowMo),
 	})
 	if err != nil {
 		fmt.Printf("failed to launch browser: %v\n", err)
@@ -163,6 +163,15 @@ func newPage(t *testing.T) playwright.Page {
 	page, err := ctx.NewPage()
 	require.NoError(t, err)
 	return page
+}
+
+// reloadSettings replaces the server's in-memory settings with the stored ones, so a later page
+// render shows what the database kept rather than what the save left in memory
+func reloadSettings(t *testing.T, ctx playwright.BrowserContext, url string) {
+	t.Helper()
+	resp, err := ctx.Request().Post(url + "/config/reload")
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.Status(), "config reload failed")
 }
 
 // waitVisible waits for locator to become visible
@@ -352,6 +361,7 @@ func TestSettings_WarnAutoBanPersists(t *testing.T) {
 	}, 5*time.Second, 100*time.Millisecond)
 
 	// reload the page and verify the values persisted
+	reloadSettings(t, ctx, warnURL)
 	_, err = page.Goto(warnURL + "/list_settings")
 	require.NoError(t, err)
 	require.NoError(t, page.Locator("#behavior-tab").Click())
@@ -457,6 +467,7 @@ func TestSettings_MaxShortMsgCountPersists(t *testing.T) {
 	}, 5*time.Second, 100*time.Millisecond)
 
 	// reload the page and verify the value persisted
+	reloadSettings(t, ctx, settingsURL)
 	_, err = page.Goto(settingsURL + "/list_settings")
 	require.NoError(t, err)
 	waitVisible(t, page.Locator("#maxShortMsgCount"))
@@ -563,6 +574,7 @@ func TestSettings_MentionOnlyPersists(t *testing.T) {
 	}, 5*time.Second, 100*time.Millisecond)
 
 	// reload the page and verify the toggle persisted
+	reloadSettings(t, ctx, settingsURL)
 	_, err = page.Goto(settingsURL + "/list_settings")
 	require.NoError(t, err)
 	require.NoError(t, page.Locator("#meta-checks-tab").Click())
@@ -609,6 +621,7 @@ func TestSettings_MentionOnlyPersists(t *testing.T) {
 		return e == nil && contains(text, "Configuration updated successfully")
 	}, 5*time.Second, 100*time.Millisecond)
 
+	reloadSettings(t, ctx, settingsURL)
 	_, err = page.Goto(settingsURL + "/list_settings")
 	require.NoError(t, err)
 	require.NoError(t, page.Locator("#jev-tab").Click())
@@ -632,8 +645,8 @@ func TestSettings_MentionOnlyPersists(t *testing.T) {
 		{"#jevCriteriaSpam", "promotes or advertises"},
 		{"#jevCriteriaHam", "ordinary conversation"},
 	} {
-		got, err := page.Locator(tc.selector).InputValue()
-		require.NoError(t, err)
+		got, e := page.Locator(tc.selector).InputValue()
+		require.NoError(t, e)
 		assert.Equal(t, tc.want, got, "%s must persist after reload", tc.selector)
 	}
 
@@ -646,6 +659,7 @@ func TestSettings_MentionOnlyPersists(t *testing.T) {
 		return e == nil && contains(text, "Configuration updated successfully")
 	}, 5*time.Second, 100*time.Millisecond)
 
+	reloadSettings(t, ctx, settingsURL)
 	_, err = page.Goto(settingsURL + "/list_settings")
 	require.NoError(t, err)
 	require.NoError(t, page.Locator("#jev-tab").Click())
@@ -719,8 +733,8 @@ func TestSettings_AdminNoLinksPersists(t *testing.T) {
 	require.NoError(t, err)
 
 	openBehavior := func() {
-		_, err := page.Goto(settingsURL + "/list_settings")
-		require.NoError(t, err)
+		_, e := page.Goto(settingsURL + "/list_settings")
+		require.NoError(t, e)
 		require.NoError(t, page.Locator("#behavior-tab").Click())
 		waitVisible(t, page.Locator("#adminNoLinks"))
 	}
@@ -730,6 +744,7 @@ func TestSettings_AdminNoLinksPersists(t *testing.T) {
 			text, e := page.Locator("#update-result").TextContent()
 			return e == nil && contains(text, "Configuration updated successfully")
 		}, 5*time.Second, 100*time.Millisecond)
+		reloadSettings(t, ctx, settingsURL)
 	}
 
 	openBehavior()
@@ -829,7 +844,7 @@ func TestSettings_ProhibitedLangsPersists(t *testing.T) {
 	// verify defaults rendered (empty list disables, min defaults to 3)
 	defaultLangs, err := page.Locator("#prohibitedLangs").InputValue()
 	require.NoError(t, err)
-	assert.Equal(t, "", defaultLangs)
+	assert.Empty(t, defaultLangs)
 	defaultMin, err := page.Locator("#prohibitedLangsMin").InputValue()
 	require.NoError(t, err)
 	assert.Equal(t, "3", defaultMin)
@@ -846,6 +861,7 @@ func TestSettings_ProhibitedLangsPersists(t *testing.T) {
 	}, 5*time.Second, 100*time.Millisecond)
 
 	// reload the page and verify the values persisted
+	reloadSettings(t, ctx, settingsURL)
 	_, err = page.Goto(settingsURL + "/list_settings")
 	require.NoError(t, err)
 	waitVisible(t, page.Locator("#prohibitedLangs"))
@@ -1066,8 +1082,8 @@ func TestManageSamples_DeleteSpam(t *testing.T) {
 
 // helper function to check if string contains substring (case insensitive)
 func contains(s, substr string) bool {
-	return len(s) >= len(substr) && (s == substr || len(substr) == 0 ||
-		(len(s) > 0 && len(substr) > 0 && containsIgnoreCase(s, substr)))
+	return len(s) >= len(substr) && (s == substr || substr == "" ||
+		(s != "" && substr != "" && containsIgnoreCase(s, substr)))
 }
 
 func containsIgnoreCase(s, substr string) bool {
