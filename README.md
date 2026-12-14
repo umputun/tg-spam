@@ -57,9 +57,10 @@ There are some important customizations available:
 
   - `--message.startup=, [$MESSAGE_STARTUP]` - message sent to the group when bot is started, can be empty
   - `--message.spam=, [$MESSAGE_SPAM]` - message sent to the group when spam detected, optional
+  - `--message.spam-ttl=, [$MESSAGE_SPAM_TTL]` - delete the spam message (and the dry mode message) from the group after this duration, e.g. `5m`. Default `0s` keeps it. Telegram lets bots delete their messages only within 48 hours, so the maximum is `48h`
   - `--message.dry=, [$MESSAGE_DRY]` - message sent to the group when spam detected in dry mode
 
-By default, the bot reports back to the group with the message `this is spam` and `this is spam (dry mode)` for dry mode. In non-dry mode, the bot will delete the spam message and ban the user permanently. It is possible to suppress those reports with `--no-spam-reply, [$NO_SPAM_REPLY]` parameter.
+By default, the bot reports back to the group with the message `this is spam` and `this is spam (dry mode)` for dry mode. In non-dry mode, the bot will delete the spam message and ban the user permanently. It is possible to suppress those reports with `--no-spam-reply, [$NO_SPAM_REPLY]` parameter, or to keep them only for a while with `--message.spam-ttl`, which deletes each report after the given duration. The deletion timer is kept in memory, so a report still pending when the bot restarts stays in the group.
 
 ### Persistence of the data.
 
@@ -846,6 +847,7 @@ files:
 message:
       --message.startup=                startup message [$MESSAGE_STARTUP]
       --message.spam=                   spam message (default: this is spam) [$MESSAGE_SPAM]
+      --message.spam-ttl=               delete the spam reply from the group after this duration, 0 keeps it (default: 0s) [$MESSAGE_SPAM_TTL]
       --message.dry=                    spam dry message (default: this is spam (dry mode)) [$MESSAGE_DRY]
       --message.warn=                   warning message (default: You've violated our rules and this is your first and last warning. Further violations will lead to permanent access denial. Stay compliant or face the consequences!) [$MESSAGE_WARN]
 

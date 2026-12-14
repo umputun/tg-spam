@@ -55,6 +55,7 @@ type TelegramListener struct {
 	StartupMsg              string        // message to send on startup to the primary chat
 	WarnMsg                 string        // message to send on warning
 	NoSpamReply             bool          // do not reply on spam messages in the primary chat
+	SpamReplyTTL            time.Duration // delete the spam reply from the chat after this duration, 0 keeps it
 	SuppressJoinMessage     bool          // delete join message when kick out user
 	DeleteJoinMessages      bool          // delete join messages immediately
 	DeleteLeaveMessages     bool          // delete leave messages immediately
@@ -148,7 +149,7 @@ func (l *TelegramListener) Do(ctx context.Context) error {
 
 	// send startup message if any set
 	if l.StartupMsg != "" && !l.TrainingMode && !l.Dry {
-		if err := l.sendBotResponse(bot.Response{Send: true, Text: l.StartupMsg}, l.chatID, NotificationSilent); err != nil {
+		if _, err := l.sendBotResponse(bot.Response{Send: true, Text: l.StartupMsg}, l.chatID, NotificationSilent); err != nil {
 			log.Printf("[WARN] failed to send startup message, %v", err)
 		} else {
 			log.Printf("[DEBUG] startup message sent")
@@ -370,7 +371,7 @@ func (l *TelegramListener) Do(ctx context.Context) error {
 
 		case <-idleTimer.C: // hit bots on idle timeout
 			resp := l.Bot.OnMessage(bot.Message{Text: "idle"}, false)
-			if err := l.sendBotResponse(resp, l.chatID, NotificationSilent); err != nil {
+			if _, err := l.sendBotResponse(resp, l.chatID, NotificationSilent); err != nil {
 				log.Printf("[WARN] failed to respond on idle, %v", err)
 			}
 		}
@@ -473,8 +474,12 @@ func (l *TelegramListener) procEvents(update tbapi.Update) error {
 
 	// send response to the channel if allowed
 	if resp.Send && !l.NoSpamReply && !l.TrainingMode {
-		if err := l.sendBotResponse(resp, fromChat, NotificationSilent); err != nil {
+		sent, err := l.sendBotResponse(resp, fromChat, NotificationSilent)
+		switch {
+		case err != nil:
 			log.Printf("[WARN] failed to respond on update, %v", err)
+		case l.SpamReplyTTL > 0 && sent.MessageID != 0:
+			l.deleteAfter(fromChat, sent.MessageID, l.SpamReplyTTL)
 		}
 	}
 
@@ -855,17 +860,17 @@ const (
 // output but not in chat messages, and a network error from the Bot API client carries the bot token in
 // its request URL, so the token is masked here
 func (l *TelegramListener) postErrorToAdmin(err error) {
-	if errResp := l.sendBotResponse(bot.Response{Send: true, Text: "error: " + redactBotToken(err.Error())},
+	if _, errResp := l.sendBotResponse(bot.Response{Send: true, Text: "error: " + redactBotToken(err.Error())},
 		l.adminChatID, NotificationDefault); errResp != nil {
 		log.Printf("[WARN] failed to respond on error, %v", errResp)
 	}
 }
 
-// sendBotResponse sends bot's answer to tg channel
-// actionText is a text for the button to unban user, optional
-func (l *TelegramListener) sendBotResponse(resp bot.Response, chatID int64, notifyType NotificationType) error {
+// sendBotResponse sends bot's answer to tg channel and returns the sent message.
+// the returned message is empty when nothing was sent.
+func (l *TelegramListener) sendBotResponse(resp bot.Response, chatID int64, notifyType NotificationType) (tbapi.Message, error) {
 	if !resp.Send {
-		return nil
+		return tbapi.Message{}, nil
 	}
 
 	log.Printf("[DEBUG] bot response - %+v, reply-to:%d", strings.ReplaceAll(resp.Text, "\n", "\\n"), resp.ReplyTo)
@@ -875,11 +880,24 @@ func (l *TelegramListener) sendBotResponse(resp bot.Response, chatID int64, noti
 	tbMsg.ReplyParameters = tbapi.ReplyParameters{MessageID: resp.ReplyTo}
 	tbMsg.DisableNotification = notifyType == NotificationSilent
 
-	if err := send(tbMsg, l.TbAPI); err != nil {
-		return fmt.Errorf("can't send message to telegram %q: %w", resp.Text, err)
+	sent, err := sendMessage(tbMsg, l.TbAPI)
+	if err != nil {
+		return tbapi.Message{}, fmt.Errorf("can't send message to telegram %q: %w", resp.Text, err)
 	}
 
-	return nil
+	return sent, nil
+}
+
+// deleteAfter deletes the message from the chat once ttl passes. the timer lives in memory only,
+// so a message still pending when the process stops stays in the chat.
+func (l *TelegramListener) deleteAfter(chatID int64, msgID int, ttl time.Duration) {
+	time.AfterFunc(ttl, func() {
+		if _, err := l.TbAPI.Request(tbapi.DeleteMessageConfig{ChatID: chatID, MessageID: msgID}); err != nil {
+			log.Printf("[WARN] failed to delete bot message %d in chat %d after %v: %v", msgID, chatID, ttl, err)
+			return
+		}
+		log.Printf("[DEBUG] deleted bot message %d in chat %d after %v", msgID, chatID, ttl)
+	})
 }
 
 func (l *TelegramListener) getChatID(group string) (int64, error) {

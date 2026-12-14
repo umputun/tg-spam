@@ -883,6 +883,97 @@ func TestTelegramListener_DoWithBotBan(t *testing.T) {
 	})
 }
 
+func TestTelegramListener_DoSpamReplyTTL(t *testing.T) {
+	const spamReplyID = 777
+
+	deletes := func(api *mocks.TbAPIMock) []tbapi.DeleteMessageConfig {
+		var res []tbapi.DeleteMessageConfig
+		for _, call := range api.RequestCalls() {
+			if d, ok := call.C.(tbapi.DeleteMessageConfig); ok {
+				res = append(res, d)
+			}
+		}
+		return res
+	}
+
+	tests := []struct {
+		name        string
+		ttl         time.Duration
+		noSpamReply bool
+		sendErr     error
+		wantSends   int
+		wantDelete  bool
+	}{
+		{name: "reply deleted after ttl", ttl: 50 * time.Millisecond, wantSends: 1, wantDelete: true},
+		{name: "zero ttl keeps reply", ttl: 0, wantSends: 1},
+		{name: "no spam reply sends and deletes nothing", ttl: 50 * time.Millisecond, noSpamReply: true},
+		{name: "failed reply is not scheduled", ttl: 50 * time.Millisecond, sendErr: errors.New("send failed"), wantSends: 2},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mockAPI := &mocks.TbAPIMock{
+				GetChatFunc: func(config tbapi.ChatInfoConfig) (tbapi.ChatFullInfo, error) {
+					return tbapi.ChatFullInfo{ID: 123}, nil
+				},
+				SendFunc: func(c tbapi.Chattable) (tbapi.Message, error) {
+					if tt.sendErr != nil {
+						return tbapi.Message{}, tt.sendErr
+					}
+					return tbapi.Message{MessageID: spamReplyID, Text: c.(tbapi.MessageConfig).Text}, nil
+				},
+				RequestFunc: func(c tbapi.Chattable) (*tbapi.APIResponse, error) {
+					return &tbapi.APIResponse{}, nil
+				},
+				GetChatAdministratorsFunc: func(config tbapi.ChatAdministratorsConfig) ([]tbapi.ChatMember, error) {
+					return nil, nil
+				},
+			}
+			botMock := &mocks.BotMock{OnMessageFunc: func(msg bot.Message, checkOnly bool) bot.Response {
+				return bot.Response{Send: true, Text: "this is spam", BanInterval: 2 * time.Minute,
+					User: bot.User{Username: "spammer", ID: 42}}
+			}}
+			locator, teardown := prepTestLocator(t)
+			defer teardown()
+
+			l := TelegramListener{
+				SpamLogger:   &mocks.SpamLoggerMock{SaveFunc: func(msg *bot.Message, response *bot.Response) {}},
+				TbAPI:        mockAPI,
+				Bot:          botMock,
+				Group:        "gr",
+				Locator:      locator,
+				NoSpamReply:  tt.noSpamReply,
+				SpamReplyTTL: tt.ttl,
+			}
+
+			updChan := make(chan tbapi.Update, 1)
+			updChan <- tbapi.Update{Message: &tbapi.Message{
+				MessageID: 10,
+				Chat:      tbapi.Chat{ID: 123},
+				Text:      "buy crypto",
+				From:      &tbapi.User{UserName: "spammer", ID: 42},
+			}}
+			close(updChan)
+			mockAPI.GetUpdatesChanFunc = func(config tbapi.UpdateConfig) tbapi.UpdatesChannel { return updChan }
+
+			err := l.Do(context.Background())
+			require.EqualError(t, err, "telegram update chan closed")
+			assert.Len(t, mockAPI.SendCalls(), tt.wantSends)
+
+			if !tt.wantDelete {
+				time.Sleep(150 * time.Millisecond)
+				assert.Empty(t, deletes(mockAPI))
+				return
+			}
+			assert.Empty(t, deletes(mockAPI), "reply must stay until ttl passes")
+			require.Eventually(t, func() bool { return len(deletes(mockAPI)) == 1 }, time.Second, 10*time.Millisecond)
+			del := deletes(mockAPI)[0]
+			assert.Equal(t, int64(123), del.ChatID)
+			assert.Equal(t, spamReplyID, del.MessageID)
+		})
+	}
+}
+
 func TestTelegramListener_DoWithBotSoftBan(t *testing.T) {
 	mockLogger := &mocks.SpamLoggerMock{SaveFunc: func(msg *bot.Message, response *bot.Response) {}}
 	mockAPI := &mocks.TbAPIMock{

@@ -170,6 +170,7 @@ func optToSettings(opts options) *config.Settings {
 		Message: config.MessageSettings{
 			Startup: opts.Message.Startup,
 			Spam:    opts.Message.Spam,
+			SpamTTL: opts.Message.SpamTTL,
 			Dry:     opts.Message.Dry,
 			Warn:    opts.Message.Warn,
 		},

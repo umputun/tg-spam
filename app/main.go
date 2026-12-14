@@ -216,10 +216,11 @@ type options struct {
 	AggressiveCleanupLimit int  `long:"aggressive-cleanup-limit" env:"AGGRESSIVE_CLEANUP_LIMIT" default:"100" description:"max messages to delete in aggressive cleanup mode"`
 
 	Message struct {
-		Startup string `long:"startup" env:"STARTUP" default:"" description:"startup message"`
-		Spam    string `long:"spam" env:"SPAM" default:"this is spam" description:"spam message"`
-		Dry     string `long:"dry" env:"DRY" default:"this is spam (dry mode)" description:"spam dry message"`
-		Warn    string `long:"warn" env:"WARN" default:"You've violated our rules and this is your first and last warning. Further violations will lead to permanent access denial. Stay compliant or face the consequences!" description:"warning message"`
+		Startup string        `long:"startup" env:"STARTUP" default:"" description:"startup message"`
+		Spam    string        `long:"spam" env:"SPAM" default:"this is spam" description:"spam message"`
+		SpamTTL time.Duration `long:"spam-ttl" env:"SPAM_TTL" default:"0s" description:"delete the spam reply from the group after this duration, 0 keeps it"`
+		Dry     string        `long:"dry" env:"DRY" default:"this is spam (dry mode)" description:"spam dry message"`
+		Warn    string        `long:"warn" env:"WARN" default:"You've violated our rules and this is your first and last warning. Further violations will lead to permanent access denial. Stay compliant or face the consequences!" description:"warning message"`
 	} `group:"message" namespace:"message" env-namespace:"MESSAGE"`
 
 	Server struct {
@@ -522,6 +523,7 @@ func execute(ctx context.Context, settings *config.Settings, reloadNormalize fun
 		StartupMsg:          settings.Message.Startup,
 		WarnMsg:             settings.Message.Warn,
 		NoSpamReply:         settings.NoSpamReply,
+		SpamReplyTTL:        settings.Message.SpamTTL,
 		SuppressJoinMessage: settings.SuppressJoinMessage,
 		DeleteJoinMessages:  settings.Delete.JoinMessages,
 		DeleteLeaveMessages: settings.Delete.LeaveMessages,

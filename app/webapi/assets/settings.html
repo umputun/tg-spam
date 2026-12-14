@@ -785,6 +785,14 @@
                 </div>
             </div>
 
+            <div class="row mb-3">
+                <div class="col-md-6 mb-3">
+                    <label for="messageSpamTTL" class="form-label">Spam Reply TTL</label>
+                    <input type="text" class="form-control" id="messageSpamTTL" name="messageSpamTTL" value="{{.Message.SpamTTL}}">
+                    <div class="form-text">Delete the bot's spam reply from the group after this time (e.g. 5m, 1h; 0s keeps it, max 48h)</div>
+                </div>
+            </div>
+
             <h6 class="mt-3 mb-2">Warn Auto-Ban</h6>
             <div class="row mb-3">
                 <div class="col-md-6 mb-3">
@@ -809,6 +817,7 @@
                         <tr><th>Disable Admin Spam Forward</th><td>{{.Admin.DisableAdminSpamForward}}</td></tr>
                         <tr><th>No Links in Admin Reports</th><td>{{.Admin.NoLinks}}</td></tr>
                         <tr><th>No Spam Reply</th><td>{{.NoSpamReply}}</td></tr>
+                        <tr><th>Spam Reply TTL</th><td>{{if .Message.SpamTTL}}{{.Message.SpamTTL}}{{else}}keep{{end}}</td></tr>
                         <tr><th>Startup Message Enabled</th><td>{{.IsStartupMessageEnabled}}</td></tr>
                         <tr><th>Soft Ban Enabled</th><td>{{.SoftBan}}</td></tr>
                         <tr><th>Training Enabled</th><td>{{.Training}}</td></tr>
