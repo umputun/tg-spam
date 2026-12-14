@@ -165,6 +165,15 @@ func newPage(t *testing.T) playwright.Page {
 	return page
 }
 
+// reloadSettings replaces the server's in-memory settings with the stored ones, so a later page
+// render shows what the database kept rather than what the save left in memory
+func reloadSettings(t *testing.T, ctx playwright.BrowserContext, url string) {
+	t.Helper()
+	resp, err := ctx.Request().Post(url + "/config/reload")
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.Status(), "config reload failed")
+}
+
 // waitVisible waits for locator to become visible
 func waitVisible(t *testing.T, loc playwright.Locator) {
 	t.Helper()
@@ -352,6 +361,7 @@ func TestSettings_WarnAutoBanPersists(t *testing.T) {
 	}, 5*time.Second, 100*time.Millisecond)
 
 	// reload the page and verify the values persisted
+	reloadSettings(t, ctx, warnURL)
 	_, err = page.Goto(warnURL + "/list_settings")
 	require.NoError(t, err)
 	require.NoError(t, page.Locator("#behavior-tab").Click())
@@ -457,6 +467,7 @@ func TestSettings_MaxShortMsgCountPersists(t *testing.T) {
 	}, 5*time.Second, 100*time.Millisecond)
 
 	// reload the page and verify the value persisted
+	reloadSettings(t, ctx, settingsURL)
 	_, err = page.Goto(settingsURL + "/list_settings")
 	require.NoError(t, err)
 	waitVisible(t, page.Locator("#maxShortMsgCount"))
@@ -563,6 +574,7 @@ func TestSettings_MentionOnlyPersists(t *testing.T) {
 	}, 5*time.Second, 100*time.Millisecond)
 
 	// reload the page and verify the toggle persisted
+	reloadSettings(t, ctx, settingsURL)
 	_, err = page.Goto(settingsURL + "/list_settings")
 	require.NoError(t, err)
 	require.NoError(t, page.Locator("#meta-checks-tab").Click())
@@ -609,6 +621,7 @@ func TestSettings_MentionOnlyPersists(t *testing.T) {
 		return e == nil && contains(text, "Configuration updated successfully")
 	}, 5*time.Second, 100*time.Millisecond)
 
+	reloadSettings(t, ctx, settingsURL)
 	_, err = page.Goto(settingsURL + "/list_settings")
 	require.NoError(t, err)
 	require.NoError(t, page.Locator("#jev-tab").Click())
@@ -646,6 +659,7 @@ func TestSettings_MentionOnlyPersists(t *testing.T) {
 		return e == nil && contains(text, "Configuration updated successfully")
 	}, 5*time.Second, 100*time.Millisecond)
 
+	reloadSettings(t, ctx, settingsURL)
 	_, err = page.Goto(settingsURL + "/list_settings")
 	require.NoError(t, err)
 	require.NoError(t, page.Locator("#jev-tab").Click())
@@ -730,6 +744,7 @@ func TestSettings_AdminNoLinksPersists(t *testing.T) {
 			text, e := page.Locator("#update-result").TextContent()
 			return e == nil && contains(text, "Configuration updated successfully")
 		}, 5*time.Second, 100*time.Millisecond)
+		reloadSettings(t, ctx, settingsURL)
 	}
 
 	openBehavior()
@@ -846,6 +861,7 @@ func TestSettings_ProhibitedLangsPersists(t *testing.T) {
 	}, 5*time.Second, 100*time.Millisecond)
 
 	// reload the page and verify the values persisted
+	reloadSettings(t, ctx, settingsURL)
 	_, err = page.Goto(settingsURL + "/list_settings")
 	require.NoError(t, err)
 	waitVisible(t, page.Locator("#prohibitedLangs"))
