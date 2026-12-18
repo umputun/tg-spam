@@ -245,12 +245,17 @@ type FilesSettings struct {
 	WatchInterval   int    `json:"watch_interval_secs" yaml:"watch_interval_secs" db:"files_watch_interval_secs"`
 }
 
+// MaxSpamTTL is the longest Message.SpamTTL accepted. Telegram lets a bot delete
+// its own messages only within 48 hours of sending them.
+const MaxSpamTTL = 48 * time.Hour
+
 // MessageSettings contains message customization settings
 type MessageSettings struct {
-	Startup string `json:"startup" yaml:"startup" db:"message_startup"`
-	Spam    string `json:"spam" yaml:"spam" db:"message_spam"`
-	Dry     string `json:"dry" yaml:"dry" db:"message_dry"`
-	Warn    string `json:"warn" yaml:"warn" db:"message_warn"`
+	Startup string        `json:"startup" yaml:"startup" db:"message_startup"`
+	Spam    string        `json:"spam" yaml:"spam" db:"message_spam"`
+	SpamTTL time.Duration `json:"spam_ttl" yaml:"spam_ttl" db:"message_spam_ttl"`
+	Dry     string        `json:"dry" yaml:"dry" db:"message_dry"`
+	Warn    string        `json:"warn" yaml:"warn" db:"message_warn"`
 }
 
 // ServerSettings contains web server settings
@@ -324,6 +329,9 @@ func (s *Settings) Validate() error {
 	if s.Warn.Threshold > 0 && s.Warn.Window > storage.WarningsRetention {
 		return fmt.Errorf("warn.window (%v) exceeds storage retention (%v); older rows are pruned and would not be counted",
 			s.Warn.Window, storage.WarningsRetention)
+	}
+	if s.Message.SpamTTL < 0 || s.Message.SpamTTL > MaxSpamTTL {
+		return fmt.Errorf("message.spam-ttl (%v) must be between 0 (keep) and %v", s.Message.SpamTTL, MaxSpamTTL)
 	}
 	if s.MaxShortMsgCount < 0 {
 		return fmt.Errorf("max-short-msg-count (%d) must be >= 0 (0 disables)", s.MaxShortMsgCount)

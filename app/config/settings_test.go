@@ -756,6 +756,26 @@ func TestSettings_Validate(t *testing.T) {
 			wantErr: "",
 		},
 		{
+			name:    "spam ttl within telegram delete window is valid",
+			s:       &Settings{Message: MessageSettings{SpamTTL: 5 * time.Minute}},
+			wantErr: "",
+		},
+		{
+			name:    "spam ttl at telegram delete limit is valid",
+			s:       &Settings{Message: MessageSettings{SpamTTL: 48 * time.Hour}},
+			wantErr: "",
+		},
+		{
+			name:    "spam ttl negative is rejected",
+			s:       &Settings{Message: MessageSettings{SpamTTL: -time.Second}},
+			wantErr: "message.spam-ttl (-1s) must be between 0 (keep) and 48h0m0s",
+		},
+		{
+			name:    "spam ttl beyond telegram delete window is rejected",
+			s:       &Settings{Message: MessageSettings{SpamTTL: 49 * time.Hour}},
+			wantErr: "message.spam-ttl (49h0m0s) must be between 0 (keep) and 48h0m0s",
+		},
+		{
 			name:    "warn threshold negative is rejected",
 			s:       &Settings{Warn: WarnSettings{Threshold: -1, Window: 720 * time.Hour}},
 			wantErr: "warn.threshold (-1) must be >= 0 (0 disables auto-ban)",

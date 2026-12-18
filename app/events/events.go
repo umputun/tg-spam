@@ -90,6 +90,12 @@ func truncateString(s string, maxRunes int, suffix string) string {
 
 // send a message to the telegram as markdown first and if failed - as plain text
 func send(tbMsg tbapi.Chattable, tbAPI TbAPI) error {
+	_, err := sendMessage(tbMsg, tbAPI)
+	return err
+}
+
+// sendMessage sends a message like send and returns the message Telegram accepted
+func sendMessage(tbMsg tbapi.Chattable, tbAPI TbAPI) (tbapi.Message, error) {
 	withParseMode := func(tbMsg tbapi.Chattable, parseMode string) tbapi.Chattable {
 		switch msg := tbMsg.(type) {
 		case tbapi.MessageConfig:
@@ -117,7 +123,8 @@ func send(tbMsg tbapi.Chattable, tbAPI TbAPI) error {
 
 	// try markdown first, as it's the nicer rendering
 	msg := withParseMode(tbMsg, tbapi.ModeMarkdown)
-	if _, err := tbAPI.Send(msg); err != nil {
+	sent, err := tbAPI.Send(msg)
+	if err != nil {
 		log.Printf("[WARN] failed to send message as markdown, %v", err)
 
 		// for messages with Telegram profile links, we need to ensure the links are preserved
@@ -125,24 +132,24 @@ func send(tbMsg tbapi.Chattable, tbAPI TbAPI) error {
 		if hasTelegramProfileLink {
 			// use HTML mode as a fallback, which better handles usernames with special characters
 			htmlMsg := withParseMode(tbMsg, tbapi.ModeHTML)
-			if _, err := tbAPI.Send(htmlMsg); err != nil {
+			if sent, err = tbAPI.Send(htmlMsg); err != nil {
 				// if HTML also fails, fall back to plain text
 				log.Printf("[WARN] failed to send message as HTML, %v", err)
 				plainMsg := withParseMode(tbMsg, "") // plain text
-				if _, err := tbAPI.Send(plainMsg); err != nil {
-					return fmt.Errorf("can't send message to telegram: %w", withMigrationHint(err))
+				if sent, err = tbAPI.Send(plainMsg); err != nil {
+					return tbapi.Message{}, fmt.Errorf("can't send message to telegram: %w", withMigrationHint(err))
 				}
 			}
-			return nil
+			return sent, nil
 		}
 
 		// for regular messages, just fall back to plain text
 		msg = withParseMode(tbMsg, "")
-		if _, err := tbAPI.Send(msg); err != nil {
-			return fmt.Errorf("can't send message to telegram: %w", withMigrationHint(err))
+		if sent, err = tbAPI.Send(msg); err != nil {
+			return tbapi.Message{}, fmt.Errorf("can't send message to telegram: %w", withMigrationHint(err))
 		}
 	}
-	return nil
+	return sent, nil
 }
 
 // never retry without entities: that would make the links clickable again

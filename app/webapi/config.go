@@ -581,6 +581,12 @@ func updateSettingsFromForm(settings *config.Settings, r *http.Request) {
 			settings.Warn.Threshold = n
 		}
 	}
+	// gate on r.Form key presence like warnWindow, so saves from forms without the field keep the TTL
+	if _, ok := r.Form["messageSpamTTL"]; ok {
+		if d, err := time.ParseDuration(r.FormValue("messageSpamTTL")); err == nil {
+			settings.Message.SpamTTL = d
+		}
+	}
 	if _, ok := r.Form["warnWindow"]; ok {
 		if d, err := time.ParseDuration(r.FormValue("warnWindow")); err == nil {
 			settings.Warn.Window = d

@@ -272,6 +272,7 @@ func TestSettings_WarnAutoBanPersists(t *testing.T) {
 		warnUser       = "tg-spam"
 		warnThreshold  = "5"
 		warnWindowText = "168h0m0s"
+		spamTTLText    = "5m0s"
 	)
 	warnURL := fmt.Sprintf("http://localhost:%d", warnPort)
 
@@ -348,10 +349,15 @@ func TestSettings_WarnAutoBanPersists(t *testing.T) {
 	defaultWindow, err := page.Locator("#warnWindow").InputValue()
 	require.NoError(t, err)
 	assert.Equal(t, "720h0m0s", defaultWindow)
+	// spam reply ttl lives on the same tab and defaults to 0s (keep the reply)
+	defaultSpamTTL, err := page.Locator("#messageSpamTTL").InputValue()
+	require.NoError(t, err)
+	assert.Equal(t, "0s", defaultSpamTTL)
 
 	// change values and save
 	require.NoError(t, page.Locator("#warnThreshold").Fill(warnThreshold))
 	require.NoError(t, page.Locator("#warnWindow").Fill(warnWindowText))
+	require.NoError(t, page.Locator("#messageSpamTTL").Fill(spamTTLText))
 	require.NoError(t, page.Locator("button[type='submit']:has-text('Save Changes')").Click())
 
 	// wait for the save success alert
@@ -373,6 +379,9 @@ func TestSettings_WarnAutoBanPersists(t *testing.T) {
 	got, err = page.Locator("#warnWindow").InputValue()
 	require.NoError(t, err)
 	assert.Equal(t, warnWindowText, got)
+	got, err = page.Locator("#messageSpamTTL").InputValue()
+	require.NoError(t, err)
+	assert.Equal(t, spamTTLText, got)
 }
 
 func TestSettings_MaxShortMsgCountPersists(t *testing.T) {
