@@ -3599,7 +3599,7 @@ func TestAdmin_UnbanJoinNotification(t *testing.T) {
 }
 
 func TestAdmin_unbanSoftBanLiftsAllPermissions(t *testing.T) {
-	// regression: polls, previews, reactions, tags and topics stayed off after a soft-ban unban
+	// regression: a soft-ban unban omitted five permissions, so polls, reactions and previews stayed off
 	mockAPI := &mocks.TbAPIMock{
 		RequestFunc: func(c tbapi.Chattable) (*tbapi.APIResponse, error) { return &tbapi.APIResponse{Ok: true}, nil },
 	}
