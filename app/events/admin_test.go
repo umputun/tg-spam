@@ -3,6 +3,7 @@ package events
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -3597,6 +3598,27 @@ func TestAdmin_UnbanJoinNotification(t *testing.T) {
 	assert.Equal(t, "@spammer", botMock.AddApprovedUserCalls()[0].Name)
 }
 
+func TestAdmin_unbanSoftBanLiftsAllPermissions(t *testing.T) {
+	// regression: polls, previews, reactions, tags and topics stayed off after a soft-ban unban
+	mockAPI := &mocks.TbAPIMock{
+		RequestFunc: func(c tbapi.Chattable) (*tbapi.APIResponse, error) { return &tbapi.APIResponse{Ok: true}, nil },
+	}
+	adm := &admin{tbAPI: mockAPI, primChatID: 123, softBan: true}
+
+	require.NoError(t, adm.unban(42))
+
+	require.Len(t, mockAPI.RequestCalls(), 1)
+	cfg, ok := mockAPI.RequestCalls()[0].C.(tbapi.RestrictChatMemberConfig)
+	require.True(t, ok, "soft-ban unban must send RestrictChatMemberConfig")
+	assert.Equal(t, int64(42), cfg.UserID)
+	assert.Equal(t, int64(123), cfg.ChatID)
+	require.NotNil(t, cfg.Permissions)
+	perms := reflect.ValueOf(*cfg.Permissions)
+	for i := range perms.NumField() {
+		assert.True(t, perms.Field(i).Bool(), "permission %s must be granted", perms.Type().Field(i).Name)
+	}
+}
+
 func TestAdmin_sendWithUnbanMarkupMigrationHint(t *testing.T) {
 	mockAPI := &mocks.TbAPIMock{SendFunc: func(c tbapi.Chattable) (tbapi.Message, error) {
 		return tbapi.Message{}, &tbapi.Error{Code: 400, Message: "Bad Request: group chat was upgraded to a supergroup chat",
@@ -3896,6 +3918,17 @@ func TestAdmin_CallbackUnbanConfirmed_UnbanMessageForUser(t *testing.T) {
 			dry:           false,
 		},
 		{
+			name:          "message sent with non-latin display name",
+			wantSent:      true,
+			wantLabel:     "Иван Петров 🚀",
+			userID:        1,
+			banMsg:        "permanently banned Иван Петров 🚀 (%d)\n\nsomewhere",
+			usernameLabel: "User",
+			unbanMsg:      "Извините",
+			trainingMode:  false,
+			dry:           false,
+		},
+		{
 			name:          "message sent with multiword non username name when no username is available and another username is in the ban message",
 			wantSent:      true,
 			wantLabel:     "John Doe",
@@ -4109,24 +4142,14 @@ func TestAdmin_CallbackUnbanConfirmed_UnbanMessageForUser(t *testing.T) {
 			}
 
 			if tc.wantSent {
-				require.Len(t, msgs, 1, "Expect only one message (the unban) sent to the channel chat")
-
-				expectedMsg := tc.wantLabel + "\n" + tc.unbanMsg
-				expectedLink := fmt.Sprintf("tg://user?id=%d", tc.userID)
-				expectedLinkLength := len(tc.wantLabel)
+				require.Len(t, msgs, 1, "expect only the unban message sent to the group")
 
 				msg := msgs[0]
-
-				require.Equal(t, expectedMsg, msg.Text)
-				require.Len(t, msg.Entities, 1, "Expect one entity")
-
-				ent := msg.Entities[0]
-				require.Equal(t, "text_link", ent.Type)
-				require.Equal(t, 0, ent.Offset)
-				require.Equal(t, expectedLinkLength, ent.Length)
-				require.Equal(t, expectedLink, ent.URL)
+				require.Equal(t, tc.wantLabel+"\n"+tc.unbanMsg, msg.Text)
+				link := textLink(msg.Text, tc.wantLabel, fmt.Sprintf("tg://user?id=%d", tc.userID))
+				require.Equal(t, []tbapi.MessageEntity{link}, msg.Entities)
 			} else {
-				require.Empty(t, msgs, "Expect no messages sent to the channel chat all")
+				require.Empty(t, msgs, "expect no messages sent to the group")
 			}
 		})
 	}

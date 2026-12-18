@@ -352,10 +352,13 @@ When running with `--confdb` and `--server.enabled`, the web UI provides configu
 
 Not every persisted setting has a corresponding form input on the
 `/settings` page in `--confdb` mode. Persisted values for the fields
-below come from `save-config`, direct DB editing, or the matching CLI
-flag at startup; changing them requires restarting the bot with the
-updated CLI argument or env var (or a `save-config` round-trip), since
-the running process won't pick up the new value through the web UI.
+below come from `save-config` or direct DB editing. In `--confdb` mode a
+CLI flag or env var reaches only the fields named in
+[CLI/DB Precedence](#2-clidb-precedence) (credentials, auth, `--dry`,
+the listen address and file paths), so restarting with a changed flag
+for any other field below has no effect. Change it with a `save-config`
+round-trip or in the DB, then restart the bot, since the running process
+won't pick up the new value through the web UI.
 
 **Connection and infrastructure** (typically operational, change rarely):
 - Telegram connection: `Telegram.Token`, `Telegram.IdleDuration`,

@@ -58,6 +58,7 @@ There are some important customizations available:
   - `--message.startup=, [$MESSAGE_STARTUP]` - message sent to the group when bot is started, can be empty
   - `--message.spam=, [$MESSAGE_SPAM]` - message sent to the group when spam detected, optional
   - `--message.dry=, [$MESSAGE_DRY]` - message sent to the group when spam detected in dry mode
+  - `--message.warn=, [$MESSAGE_WARN]` - warning message sent to the user on the admin `warn` command
   - `--message.unban=, [$MESSAGE_UNBAN]` - the bot sends this message publicly addressing the unbanned user, optional
 
 - Additionally, you may want to customize the labels (customizable parts of messages) used in messages:
