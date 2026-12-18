@@ -184,10 +184,11 @@ if p.Active != nil && p.Active.Name == "save-config" {
 }
 ```
 
-In `--confdb` mode, CLI tokens (`Telegram.Token`, `OpenAI.Token`, `Gemini.Token`) are not
-applied; the database is authoritative for them. Only auth password/hash are
-reapplied via `applyCLIOverrides`, because the bootstrap path must let an operator
-recover access if the stored hash is lost. The `save-config` command captures the
+In `--confdb` mode, a non-empty token passed on the CLI or through the environment
+(`--telegram.token`, `--openai.token`, `--gemini.token`, `--jev.token`,
+`--cas.token`) overrides the stored one for the running process, and the auth
+password/hash are reapplied too, so an operator can recover access if the stored
+hash is lost; `applyCLIOverrides` does both. The `save-config` command captures the
 current CLI configuration into the DB so the subsequent `--confdb` start sees it.
 
 ### 4. Web API Integration
@@ -234,14 +235,14 @@ Sensitive information like API tokens and passwords needs proper handling. We've
 Settings resolve based on the run mode:
 
 - Without `--confdb`: CLI is the sole source of truth; `optToSettings` converts the flag struct to `*config.Settings`
-- With `--confdb`: the database is the source of truth for persisted fields; CLI-provided credentials (`--telegram.token`, `--openai.token`, `--gemini.token`), auth (`--server.auth`, `--server.auth-hash`), `--dry`, and non-default values for `--server.listen`, `--files.dynamic`, `--files.samples` are overlaid on top via `applyCLIOverrides` so an operator can rotate secrets, toggle dry-run, or relocate runtime paths without touching the DB
-- A credential supplied on the CLI or through the environment (`--telegram.token`, `--openai.token`, `--gemini.token`, `--jev.token`, `--server.auth`, `--server.auth-hash`) belongs to the running process: `applyCLIOverrides` records it in `Transient.CredentialsFromCLI`, `Store.Save` writes the value already stored in the DB for it (or nothing), so saving from the settings UI never copies it into the database or its backups, and `POST /config/reload` keeps the in-memory value. `save-config --confdb` with the same `--db`, `--instance-id` and `--confdb-encrypt-key` is the explicit way to store it in an existing config; plain `save-config` builds the whole config from CLI flags and is only for seeding a fresh database. The auto-generated password from the no-auth fallback is not a CLI credential and is persisted by a UI save as before
+- With `--confdb`: the database is the source of truth for persisted fields; CLI-provided credentials (`--telegram.token`, `--openai.token`, `--gemini.token`, `--jev.token`, `--cas.token`), auth (`--server.auth`, `--server.auth-hash`), `--dry`, and non-default values for `--server.listen`, `--files.dynamic`, `--files.samples` are overlaid on top via `applyCLIOverrides` so an operator can rotate secrets, toggle dry-run, or relocate runtime paths without touching the DB
+- A credential supplied on the CLI or through the environment (`--telegram.token`, `--openai.token`, `--gemini.token`, `--jev.token`, `--cas.token`, `--server.auth`, `--server.auth-hash`) belongs to the running process: `applyCLIOverrides` records it in `Transient.CredentialsFromCLI`, `Store.Save` writes the value already stored in the DB for it (or nothing), so saving from the settings UI never copies it into the database or its backups, and `POST /config/reload` keeps the in-memory value. `save-config --confdb` with the same `--db`, `--instance-id` and `--confdb-encrypt-key` is the explicit way to store it in an existing config; plain `save-config` builds the whole config from CLI flags and is only for seeding a fresh database. The auto-generated password from the no-auth fallback is not a CLI credential and is persisted by a UI save as before
 - A credential that an earlier dashboard save already wrote stays in the config row and in older backups: `Store.Save` keeps writing back the stored value, so removing it is up to the operator
 - Always from CLI regardless of mode: `DataBaseURL`, `StorageTimeout`, `ConfigDB`, `ConfigDBEncryptKey`, `Dbg`, `TGDbg` (marked transient, never persisted)
 - `Dry` is persisted in the DB and one-way-overridable from CLI: `--dry` forces true, CLI default (unset) preserves the DB value. To disable dry-run after enabling it, use the settings UI; `--confdb` can only turn it on, and plain `save-config` replaces the whole stored config
 - CLI override path in `--confdb` mode (handled by `applyCLIOverrides`):
   - web auth password (`--server.auth`) and web auth hash (`--server.auth-hash`) — override-only so an operator can recover UI access
-  - API tokens `--telegram.token`, `--openai.token`, `--gemini.token` — non-empty CLI values overlay the DB; empty CLI values leave the DB-stored token in place
+  - API tokens `--telegram.token`, `--openai.token`, `--gemini.token`, `--jev.token`, `--cas.token` — non-empty CLI values overlay the DB; empty CLI values leave the DB-stored token in place
   - runtime paths and listen address `--server.listen`, `--files.dynamic`, `--files.samples` — non-default CLI values overlay the DB; default CLI values (or empty for `--files.samples`) preserve the DB-stored value
 
 `Gemini.Token` follows the same precedence model as `OpenAI.Token`: CLI overlays DB via `applyCLIOverrides`, encrypted at rest with the same `ENC:` prefix scheme.
@@ -338,7 +339,7 @@ To run the application with database configuration:
     --telegram.token "BOT_TOKEN"
 ```
 
-Note: tokens and the bcrypt auth hash are persisted in the config DB and (when `--confdb-encrypt-key` is set) encrypted at rest with the `ENC:` prefix. CLI flags like `--telegram.token`, `--openai.token`, `--gemini.token`, `--jev.token`, and `--server.auth`/`--server.auth-hash` are *override-only* and apply to the running process: saving from the settings UI never writes them to the DB, and reload keeps them. Use plain `save-config` to seed a fresh DB. To rotate a stored value in an existing config, run `save-config --confdb` with the same `--db`, `--instance-id` and `--confdb-encrypt-key`; on this `save-config --confdb` path, an empty token or `--server.auth-hash` leaves the DB-stored value in place, while an empty `--server.auth=` clears the stored hash. Plain `save-config` builds the whole config from CLI flags and replaces everything set in the web UI, `server.enabled` included. See "CLI/DB Precedence" above for the full rule set.
+Note: tokens and the bcrypt auth hash are persisted in the config DB and (when `--confdb-encrypt-key` is set) encrypted at rest with the `ENC:` prefix. CLI flags like `--telegram.token`, `--openai.token`, `--gemini.token`, `--jev.token`, `--cas.token`, and `--server.auth`/`--server.auth-hash` are *override-only* and apply to the running process: saving from the settings UI never writes them to the DB, and reload keeps them. Use plain `save-config` to seed a fresh DB. To rotate a stored value in an existing config, run `save-config --confdb` with the same `--db`, `--instance-id` and `--confdb-encrypt-key`; on this `save-config --confdb` path, an empty token or `--server.auth-hash` leaves the DB-stored value in place, while an empty `--server.auth=` clears the stored hash. Plain `save-config` builds the whole config from CLI flags and replaces everything set in the web UI, `server.enabled` included. See "CLI/DB Precedence" above for the full rule set.
 
 ### Web UI Configuration Management
 
@@ -352,10 +353,14 @@ When running with `--confdb` and `--server.enabled`, the web UI provides configu
 
 Not every persisted setting has a corresponding form input on the
 `/settings` page in `--confdb` mode. Persisted values for the fields
-below come from `save-config`, direct DB editing, or the matching CLI
-flag at startup; changing them requires restarting the bot with the
-updated CLI argument or env var (or a `save-config` round-trip), since
-the running process won't pick up the new value through the web UI.
+below come from `save-config` or direct DB editing. In `--confdb` mode,
+CLI flags and env vars can override stored tokens, the web auth password
+or hash, `--dry`, `--server.listen`, `--files.dynamic` and
+`--files.samples` (see [CLI/DB Precedence](#2-clidb-precedence)), so
+restarting with a changed flag for any other field below has no effect.
+Change it in the DB or with plain `save-config`, which replaces the whole
+stored config from the CLI flags, then restart the bot, since the running
+process won't pick up the new value through the web UI.
 
 **Connection and infrastructure** (typically operational, change rarely):
 - Telegram connection: `Telegram.Token`, `Telegram.IdleDuration`,

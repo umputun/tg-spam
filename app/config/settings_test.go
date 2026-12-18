@@ -529,6 +529,14 @@ func TestSettings_ApplyDefaults_SkipsZeroAware(t *testing.T) {
 			},
 			assertFn: func(t *testing.T, target *Settings) { assert.Empty(t, target.ProhibitedLangs) },
 		},
+		{
+			name: "Message.Unban",
+			setup: func(target, template *Settings) {
+				target.Message.Unban = ""
+				template.Message.Unban = "sorry"
+			},
+			assertFn: func(t *testing.T, target *Settings) { assert.Empty(t, target.Message.Unban) },
+		},
 	}
 
 	for _, tt := range tests {

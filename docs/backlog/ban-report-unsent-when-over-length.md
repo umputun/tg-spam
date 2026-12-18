@@ -1,6 +1,6 @@
 ---
 worth: later
-where: app/events/admin.go:ReportBan
+where: app/events/admin.go:ReportBan, app/events/admin.go:callbackUnbanConfirmed
 added: 2026-12-10
 ---
 # ban report is not sent when the spam text is near Telegram's length limit
@@ -12,3 +12,9 @@ testing-chat ban adds a ~40-character "in testing chat <id>, handle it there" no
 wider there. `truncateString` (`app/events/events.go`) already exists and is used for report notifications.
 Shortening changes the training text `getCleanMessage` reads back from the report, so the ban-confirm path
 would learn a cut sample. Surfaced by the revmux review of PR #498.
+
+The same limit hits the unban path. `callbackUnbanConfirmed` edits the report by appending the "unbanned by"
+line and, when the report has none, the original detection results; a report that fit can go over 4096 on
+that edit. The edit error returns before the `--message.unban` group message is sent, so the user is unbanned
+and approved but gets no apology. Sending the message before the edit alone is not the fix: a retried
+callback would post it twice. Surfaced by the review of PR #497.
