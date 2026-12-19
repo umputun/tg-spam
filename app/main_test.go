@@ -1559,6 +1559,40 @@ func TestREADMEAllOptionsMatchesHelp(t *testing.T) {
 	}
 }
 
+func TestOptions_ConvertFromEnv(t *testing.T) {
+	tests := []struct {
+		name    string
+		env     string
+		args    []string
+		want    string
+		wantErr bool
+	}{
+		{name: "env not set uses default", want: "enabled"},
+		{name: "env sets disabled", env: "disabled", want: "disabled"},
+		{name: "env sets only", env: "only", want: "only"},
+		{name: "flag overrides env", env: "disabled", args: []string{"--convert=only"}, want: "only"},
+		{name: "invalid env value rejected", env: "1", wantErr: true},
+		{name: "flag overrides invalid env value", env: "1", args: []string{"--convert=disabled"}, want: "disabled"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("CONVERT", tt.env)
+			if tt.env == "" {
+				require.NoError(t, os.Unsetenv("CONVERT"))
+			}
+			var opts options
+			_, err := flags.NewParser(&opts, flags.PassDoubleDash|flags.HelpFlag).ParseArgs(tt.args)
+			if tt.wantErr {
+				require.ErrorContains(t, err, "for option `--convert'")
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, opts.Convert)
+		})
+	}
+}
+
 func Test_makeDetectorJev(t *testing.T) {
 	jevSettings := func() *config.Settings {
 		s := makeTestSettings()

@@ -360,10 +360,12 @@ Starting from version 1.16.0, the bot has transitioned from using multiple text 
 
 #### Migration Control
 
-The migration process can be controlled using the `--convert` parameter, which accepts the following values:
+The migration process can be controlled using the `--convert` parameter (or the `CONVERT` environment variable), which accepts the following values:
 - `enabled` (default): Performs migration during startup if needed, then continues normal operation
 - `disabled`: Skips all migration, requires data to be already present in the database
 - `only`: Performs migration and exits immediately after completion, useful for maintenance tasks
+
+With `--confdb`, the mode stored in the database is used, and neither `--convert` nor `CONVERT` overrides it.
 
 #### Migration Process
 
@@ -719,7 +721,7 @@ Success! The new status is: DISABLED. /help
       --training                        training mode, passive spam detection only [$TRAINING]
       --soft-ban                        soft ban mode, restrict user actions but not ban [$SOFT_BAN]
       --history-size=                   history size (default: 100) [$LAST_MSGS_HISTORY_SIZE]
-      --convert=[only|enabled|disabled] convert mode for txt samples and other storage files to DB (default: enabled)
+      --convert=[only|enabled|disabled] convert mode for txt samples and other storage files to DB (default: enabled) [$CONVERT]
       --max-backups=                    maximum number of backups to keep, set 0 to disable (default: 10) [$MAX_BACKUPS]
       --dry                             dry mode, no bans [$DRY]
       --dbg                             debug mode [$DEBUG]
