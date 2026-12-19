@@ -1584,7 +1584,7 @@ func TestOptions_ConvertFromEnv(t *testing.T) {
 			var opts options
 			_, err := flags.NewParser(&opts, flags.PassDoubleDash|flags.HelpFlag).ParseArgs(tt.args)
 			if tt.wantErr {
-				require.Error(t, err)
+				require.ErrorContains(t, err, "for option `--convert'")
 				return
 			}
 			require.NoError(t, err)
