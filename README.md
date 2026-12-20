@@ -53,6 +53,8 @@ As long as theses two parameters are set, the bot will work. Remember to add the
 
 There are some important customizations available:
 
+- `--telegram.timeout` / `TELEGRAM_TIMEOUT` sets the HTTP deadline for each Telegram request, including startup and moderation requests. When Telegram is enabled, use `0` for the 30-second default or set a duration of at least 2 seconds. Telegram long polling defaults to 25 seconds. The bot reserves up to 5 seconds (at most half the HTTP deadline), rounds the remaining poll time down to whole seconds, and caps it at 60 seconds. Startup fails if a bot identity, chat, or administrator lookup times out three times. Once running, the bot retries polling after a timeout. With `--confdb`, set the stored `telegram.timeout` value. Restart the bot to apply timeout changes.
+
 - messages the bot is sending. There are several messages user may want to customize:
 
   - `--message.startup=, [$MESSAGE_STARTUP]` - message sent to the group when bot is started, can be empty

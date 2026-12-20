@@ -1305,6 +1305,9 @@ func TestLoadConfigFromDB_DoesNotOverrideExisting(t *testing.T) {
 	complete := &config.Settings{
 		InstanceID: "test-instance",
 		MinMsgLen:  321,
+		Telegram: config.TelegramSettings{
+			Timeout: 45 * time.Second,
+		},
 		Server: config.ServerSettings{
 			ListenAddr: ":9090",
 		},
@@ -1343,6 +1346,7 @@ func TestLoadConfigFromDB_DoesNotOverrideExisting(t *testing.T) {
 
 	assert.Equal(t, ":9090", loaded.Server.ListenAddr, "DB value preserved, not replaced by template :8080")
 	assert.Equal(t, 321, loaded.MinMsgLen, "DB value preserved, not replaced by template 50")
+	assert.Equal(t, 45*time.Second, loaded.Telegram.Timeout)
 	assert.Equal(t, "/custom/data", loaded.Files.DynamicDataPath, "DB value preserved, not replaced by template 'data'")
 	assert.Equal(t, "all", loaded.LLM.Consensus, "DB value preserved, not replaced by template 'any'")
 	assert.Equal(t, 99*time.Second, loaded.LLM.RequestTimeout, "DB value preserved, not replaced by template 30s")

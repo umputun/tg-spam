@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	tbapi "github.com/OvyFlash/telegram-bot-api"
@@ -104,6 +105,160 @@ func TestTelegramListener_Do(t *testing.T) {
 	assert.Equal(t, "user", botMock.OnMessageCalls()[0].Msg.From.Username)
 	assert.False(t, botMock.OnMessageCalls()[0].CheckOnly)
 
+}
+
+func TestTelegramListener_PollTimeout(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		httpTimeout time.Duration
+		pollSeconds int
+	}{
+		{name: "zero uses default", pollSeconds: 25},
+		{name: "default", httpTimeout: 30 * time.Second, pollSeconds: 25},
+		{name: "minimum", httpTimeout: 2 * time.Second, pollSeconds: 1},
+		{name: "fractional", httpTimeout: 7500 * time.Millisecond, pollSeconds: 3},
+		{name: "capped", httpTimeout: 90 * time.Second, pollSeconds: 60},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			updates := make(chan tbapi.Update)
+			close(updates)
+			api := &mocks.TbAPIMock{
+				GetChatFunc: func(tbapi.ChatInfoConfig) (tbapi.ChatFullInfo, error) {
+					return tbapi.ChatFullInfo{ID: -123}, nil
+				},
+				GetChatAdministratorsFunc: func(tbapi.ChatAdministratorsConfig) ([]tbapi.ChatMember, error) {
+					return nil, nil
+				},
+				GetUpdatesChanFunc: func(tbapi.UpdateConfig) tbapi.UpdatesChannel { return updates },
+			}
+			listener := TelegramListener{TbAPI: api, Group: "-123", HTTPTimeout: tt.httpTimeout}
+			require.EqualError(t, listener.Do(t.Context()), "telegram update chan closed")
+			require.Len(t, api.GetUpdatesChanCalls(), 1)
+			assert.Equal(t, tt.pollSeconds, api.GetUpdatesChanCalls()[0].Config.Timeout)
+		})
+	}
+}
+
+func TestTelegramListener_GroupLookupTimeouts(t *testing.T) {
+	for _, group := range []string{"@primary", "@admin"} {
+		t.Run(group, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				updates := make(chan tbapi.Update)
+				close(updates)
+				attempts := make(map[string]int)
+				api := &mocks.TbAPIMock{
+					GetChatFunc: func(config tbapi.ChatInfoConfig) (tbapi.ChatFullInfo, error) {
+						name := config.SuperGroupUsername
+						attempts[name]++
+						if name == group && attempts[name] == 1 {
+							return tbapi.ChatFullInfo{}, context.DeadlineExceeded
+						}
+						if name == "@admin" {
+							return tbapi.ChatFullInfo{ID: -456}, nil
+						}
+						return tbapi.ChatFullInfo{ID: -123}, nil
+					},
+					GetChatAdministratorsFunc: func(tbapi.ChatAdministratorsConfig) ([]tbapi.ChatMember, error) {
+						return nil, nil
+					},
+					GetUpdatesChanFunc: func(tbapi.UpdateConfig) tbapi.UpdatesChannel { return updates },
+				}
+				listener := TelegramListener{TbAPI: api, Group: "primary", AdminGroup: "admin"}
+				require.EqualError(t, listener.Do(t.Context()), "telegram update chan closed")
+				assert.Equal(t, 2, attempts[group])
+				assert.Equal(t, int64(-123), listener.chatID)
+				assert.Equal(t, int64(-456), listener.adminChatID)
+			})
+		})
+	}
+}
+
+func TestTelegramListener_StartupLookupTimeouts(t *testing.T) {
+	t.Run("recovers before polling", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			updates := make(chan tbapi.Update)
+			close(updates)
+			listener := TelegramListener{Group: "-123", SuperUsers: SuperUsers{"configured"}}
+			api := &mocks.TbAPIMock{}
+			api.GetChatFunc = func(tbapi.ChatInfoConfig) (tbapi.ChatFullInfo, error) {
+				if len(api.GetChatCalls()) == 1 {
+					return tbapi.ChatFullInfo{}, fmt.Errorf("getChat: %w", context.DeadlineExceeded)
+				}
+				return tbapi.ChatFullInfo{ID: -123, LinkedChatID: -456}, nil
+			}
+			api.GetChatAdministratorsFunc = func(tbapi.ChatAdministratorsConfig) ([]tbapi.ChatMember, error) {
+				if len(api.GetChatAdministratorsCalls()) == 1 {
+					return nil, fmt.Errorf("getChatAdministrators: %w", context.DeadlineExceeded)
+				}
+				return []tbapi.ChatMember{{User: &tbapi.User{ID: 789}}}, nil
+			}
+			api.GetUpdatesChanFunc = func(tbapi.UpdateConfig) tbapi.UpdatesChannel {
+				assert.Equal(t, int64(-456), listener.linkedChannelID)
+				assert.Equal(t, SuperUsers{"configured", "789"}, listener.SuperUsers)
+				return updates
+			}
+			listener.TbAPI = api
+			require.EqualError(t, listener.Do(t.Context()), "telegram update chan closed")
+			assert.Len(t, api.GetChatCalls(), 2)
+			assert.Len(t, api.GetChatAdministratorsCalls(), 2)
+			assert.Len(t, api.GetUpdatesChanCalls(), 1)
+		})
+	})
+
+	for _, operation := range []string{"resolve linked channel", "update superusers"} {
+		t.Run(operation+" fails after three attempts", func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				api := &mocks.TbAPIMock{
+					GetChatFunc: func(tbapi.ChatInfoConfig) (tbapi.ChatFullInfo, error) {
+						if operation == "resolve linked channel" {
+							return tbapi.ChatFullInfo{}, context.DeadlineExceeded
+						}
+						return tbapi.ChatFullInfo{ID: -123}, nil
+					},
+					GetChatAdministratorsFunc: func(tbapi.ChatAdministratorsConfig) ([]tbapi.ChatMember, error) {
+						return nil, context.DeadlineExceeded
+					},
+				}
+				listener := TelegramListener{TbAPI: api, Group: "-123"}
+				ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+				defer cancel()
+				err := listener.Do(ctx)
+				require.ErrorIs(t, err, context.DeadlineExceeded)
+				require.ErrorContains(t, err, "after 3 attempts")
+				require.NoError(t, ctx.Err())
+				assert.Empty(t, api.GetUpdatesChanCalls())
+				if operation == "resolve linked channel" {
+					assert.Len(t, api.GetChatCalls(), 3)
+					assert.Empty(t, api.GetChatAdministratorsCalls())
+				} else {
+					assert.Len(t, api.GetChatAdministratorsCalls(), 3)
+				}
+			})
+		})
+	}
+
+	t.Run("cancellation stops retries", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			updates := make(chan tbapi.Update)
+			close(updates)
+			api := &mocks.TbAPIMock{
+				GetChatFunc: func(tbapi.ChatInfoConfig) (tbapi.ChatFullInfo, error) {
+					return tbapi.ChatFullInfo{}, context.DeadlineExceeded
+				},
+				GetChatAdministratorsFunc: func(tbapi.ChatAdministratorsConfig) ([]tbapi.ChatMember, error) {
+					return nil, nil
+				},
+				GetUpdatesChanFunc: func(tbapi.UpdateConfig) tbapi.UpdatesChannel { return updates },
+			}
+			listener := TelegramListener{TbAPI: api, Group: "-123"}
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			require.ErrorIs(t, listener.Do(ctx), context.DeadlineExceeded)
+			assert.Len(t, api.GetChatCalls(), 1)
+			assert.Empty(t, api.GetChatAdministratorsCalls())
+			assert.Empty(t, api.GetUpdatesChanCalls())
+		})
+	})
 }
 
 func TestTelegramListener_DoNilFrom(t *testing.T) {

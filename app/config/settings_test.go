@@ -747,7 +747,45 @@ func TestSettings_Validate(t *testing.T) {
 		s       *Settings
 		wantErr string
 	}{
-		{name: "all zero is valid (defaults disabled)", s: &Settings{}, wantErr: ""},
+		{name: "all zero is valid", s: &Settings{}},
+		{
+			name:    "negative telegram timeout is rejected",
+			s:       &Settings{Telegram: TelegramSettings{Token: "test", Group: "-123", Timeout: -time.Second}},
+			wantErr: "telegram.timeout (-1s) must be at least 2s or 0",
+		},
+		{
+			name: "positive telegram timeout below two seconds is rejected",
+			s: &Settings{
+				Server:   ServerSettings{Enabled: true},
+				Telegram: TelegramSettings{Token: "test", Group: "-123", Timeout: 2*time.Second - time.Nanosecond},
+			},
+			wantErr: "telegram.timeout (1.999999999s) must be at least 2s or 0",
+		},
+		{
+			name: "two second telegram timeout is valid",
+			s:    &Settings{Telegram: TelegramSettings{Token: "test", Group: "-123", Timeout: 2 * time.Second}},
+		},
+		{
+			name: "web only with missing telegram token",
+			s: &Settings{
+				Server:   ServerSettings{Enabled: true},
+				Telegram: TelegramSettings{Group: "-123", Timeout: time.Second},
+			},
+		},
+		{
+			name: "web only with missing telegram group",
+			s: &Settings{
+				Server:   ServerSettings{Enabled: true},
+				Telegram: TelegramSettings{Token: "test", Timeout: time.Second},
+			},
+		},
+		{
+			name: "convert only with telegram credentials",
+			s: &Settings{
+				Convert:  "only",
+				Telegram: TelegramSettings{Token: "test", Group: "-123", Timeout: time.Second},
+			},
+		},
 		{
 			name:    "report auto-ban threshold below regular threshold",
 			s:       &Settings{Report: ReportSettings{Threshold: 4, AutoBanThreshold: 2}},

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"regexp"
 	"sort"
 	"strconv"
@@ -88,7 +89,7 @@ func truncateString(s string, maxRunes int, suffix string) string {
 	return string(runes[:maxRunes]) + suffix
 }
 
-// send a message to the telegram as markdown first and if failed - as plain text
+// send tries another parse mode only when Telegram rejects the formatting.
 func send(tbMsg tbapi.Chattable, tbAPI TbAPI) error {
 	withParseMode := func(tbMsg tbapi.Chattable, parseMode string) tbapi.Chattable {
 		switch msg := tbMsg.(type) {
@@ -115,34 +116,35 @@ func send(tbMsg tbapi.Chattable, tbAPI TbAPI) error {
 		hasTelegramProfileLink = strings.Contains(v.Text, "tg://user?id=")
 	}
 
-	// try markdown first, as it's the nicer rendering
-	msg := withParseMode(tbMsg, tbapi.ModeMarkdown)
-	if _, err := tbAPI.Send(msg); err != nil {
-		log.Printf("[WARN] failed to send message as markdown, %v", err)
+	_, err := tbAPI.Send(withParseMode(tbMsg, tbapi.ModeMarkdown))
+	if err == nil {
+		return nil
+	}
+	if !formattingRejected(err) {
+		return fmt.Errorf("can't send message to telegram: %w", withMigrationHint(err))
+	}
+	log.Printf("[WARN] failed to send message as Markdown: %v", err)
 
-		// for messages with Telegram profile links, we need to ensure the links are preserved
-		// when falling back to plain text, even if markdown fails
-		if hasTelegramProfileLink {
-			// use HTML mode as a fallback, which better handles usernames with special characters
-			htmlMsg := withParseMode(tbMsg, tbapi.ModeHTML)
-			if _, err := tbAPI.Send(htmlMsg); err != nil {
-				// if HTML also fails, fall back to plain text
-				log.Printf("[WARN] failed to send message as HTML, %v", err)
-				plainMsg := withParseMode(tbMsg, "") // plain text
-				if _, err := tbAPI.Send(plainMsg); err != nil {
-					return fmt.Errorf("can't send message to telegram: %w", withMigrationHint(err))
-				}
-			}
+	if hasTelegramProfileLink {
+		_, err = tbAPI.Send(withParseMode(tbMsg, tbapi.ModeHTML))
+		if err == nil {
 			return nil
 		}
-
-		// for regular messages, just fall back to plain text
-		msg = withParseMode(tbMsg, "")
-		if _, err := tbAPI.Send(msg); err != nil {
+		if !formattingRejected(err) {
 			return fmt.Errorf("can't send message to telegram: %w", withMigrationHint(err))
 		}
+		log.Printf("[WARN] failed to send message as HTML: %v", err)
+	}
+
+	if _, err := tbAPI.Send(withParseMode(tbMsg, "")); err != nil {
+		return fmt.Errorf("can't send message to telegram: %w", withMigrationHint(err))
 	}
 	return nil
+}
+
+func formattingRejected(err error) bool {
+	tgErr, ok := errors.AsType[*tbapi.Error](err)
+	return ok && tgErr.Code == http.StatusBadRequest && strings.HasPrefix(tgErr.Message, "Bad Request: can't parse entities")
 }
 
 // never retry without entities: that would make the links clickable again
