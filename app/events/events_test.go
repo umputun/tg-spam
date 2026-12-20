@@ -1,10 +1,16 @@
 package events
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 	"unicode/utf8"
 
@@ -171,11 +177,12 @@ func TestEvents_truncateString(t *testing.T) {
 }
 
 func TestEvents_send(t *testing.T) {
+	parseError := &tbapi.Error{Code: http.StatusBadRequest, Message: "Bad Request: can't parse entities: unclosed entity"}
 	mockAPI := &mocks.TbAPIMock{
 		SendFunc: func(c tbapi.Chattable) (tbapi.Message, error) {
 			if mc, ok := c.(tbapi.MessageConfig); ok {
 				if mc.Text == "badmd" && mc.ParseMode == "Markdown" {
-					return tbapi.Message{}, errors.New("bad markdown")
+					return tbapi.Message{}, parseError
 				}
 			}
 			return tbapi.Message{}, nil
@@ -219,7 +226,61 @@ func TestEvents_send(t *testing.T) {
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "group chat was upgraded to a supergroup chat, new chat id is -1001432162429")
 		}
-		assert.Len(t, migratedAPI.SendCalls(), 5)
+		assert.Len(t, migratedAPI.SendCalls(), 2)
+	})
+
+	t.Run("edit falls back to plain text after both formats are rejected", func(t *testing.T) {
+		var modes []string
+		api := &mocks.TbAPIMock{SendFunc: func(c tbapi.Chattable) (tbapi.Message, error) {
+			mode := c.(tbapi.EditMessageTextConfig).ParseMode
+			modes = append(modes, mode)
+			if mode != "" {
+				return tbapi.Message{}, parseError
+			}
+			return tbapi.Message{}, nil
+		}}
+		require.NoError(t, send(tbapi.NewEditMessageText(123, 1, "banned [user](tg://user?id=42)"), api))
+		assert.Equal(t, []string{tbapi.ModeMarkdown, tbapi.ModeHTML, ""}, modes)
+	})
+
+	t.Run("edit returns a timeout from the HTML fallback", func(t *testing.T) {
+		var modes []string
+		api := &mocks.TbAPIMock{SendFunc: func(c tbapi.Chattable) (tbapi.Message, error) {
+			mode := c.(tbapi.EditMessageTextConfig).ParseMode
+			modes = append(modes, mode)
+			if mode == tbapi.ModeMarkdown {
+				return tbapi.Message{}, parseError
+			}
+			return tbapi.Message{}, context.DeadlineExceeded
+		}}
+		require.ErrorIs(t, send(tbapi.NewEditMessageText(123, 1, "banned [user](tg://user?id=42)"), api), context.DeadlineExceeded)
+		assert.Equal(t, []string{tbapi.ModeMarkdown, tbapi.ModeHTML}, modes)
+	})
+}
+
+func TestEvents_SendMessageTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var sends atomic.Int32
+		mux := http.NewServeMux()
+		mux.HandleFunc("POST /botTEST/getMe", func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, `{"ok":true,"result":{"id":1,"is_bot":true,"first_name":"test"}}`)
+		})
+		mux.HandleFunc("POST /botTEST/sendMessage", func(w http.ResponseWriter, r *http.Request) {
+			if sends.Add(1) == 1 {
+				assert.Equal(t, tbapi.ModeMarkdown, r.FormValue("parse_mode"))
+				time.Sleep(3 * time.Second)
+			}
+			_, _ = io.WriteString(w, `{"ok":true,"result":{"message_id":42}}`)
+		})
+		server := httptest.NewTestServer(t, mux)
+		client := server.Client()
+		client.Timeout = 2 * time.Second
+		api, err := tbapi.NewBotAPIWithOptions("TEST", tbapi.WithAPIEndpoint(server.URL+"/bot%s/%s"), tbapi.WithHTTPClient(client))
+		require.NoError(t, err)
+
+		err = send(tbapi.NewMessage(123, "*test*"), api)
+		assert.EqualValues(t, 1, sends.Load())
+		require.ErrorIs(t, err, context.DeadlineExceeded)
 	})
 }
 

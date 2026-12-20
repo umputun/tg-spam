@@ -416,7 +416,8 @@ func execute(ctx context.Context, settings *config.Settings, reloadNormalize fun
 	}
 
 	convertOnly := settings.Convert == "only"
-	if !settings.Server.Enabled && !convertOnly && (settings.Telegram.Token == "" || settings.Telegram.Group == "") {
+	telegramEnabled := settings.TelegramEnabled()
+	if !settings.Server.Enabled && !convertOnly && !telegramEnabled {
 		return errors.New("telegram token and group are required")
 	}
 
@@ -440,7 +441,7 @@ func execute(ctx context.Context, settings *config.Settings, reloadNormalize fun
 	if err != nil {
 		return fmt.Errorf("can't make spam bot, %w", err)
 	}
-	if settings.Convert == "only" {
+	if convertOnly {
 		log.Print("[WARN] convert only mode, converting text samples and exit")
 		return nil
 	}
@@ -482,8 +483,8 @@ func execute(ctx context.Context, settings *config.Settings, reloadNormalize fun
 		}
 	}
 
-	// activate web server if enabled, server-only mode (no telegram token)
-	if settings.Server.Enabled && (settings.Telegram.Token == "" || settings.Telegram.Group == "") {
+	// activate the web server in server-only mode
+	if !telegramEnabled {
 		// server starts in background goroutine without DM users provider
 		if srvErr := activateServer(ctx, settings, spamBot, locator, dataDB, nil, "", reloadNormalize); srvErr != nil {
 			return fmt.Errorf("can't activate web server, %w", srvErr)
@@ -494,9 +495,9 @@ func execute(ctx context.Context, settings *config.Settings, reloadNormalize fun
 	}
 
 	// make telegram bot
-	tbAPI, err := tbapi.NewBotAPI(settings.Telegram.Token)
+	tbAPI, err := newTelegramBot(ctx, settings.Telegram, tbapi.APIEndpoint, nil)
 	if err != nil {
-		return fmt.Errorf("can't make telegram bot, %w", err)
+		return err
 	}
 	tbAPI.Debug = settings.Transient.TGDbg
 
@@ -519,6 +520,7 @@ func execute(ctx context.Context, settings *config.Settings, reloadNormalize fun
 		BotUsername:         tbAPI.Self.UserName,
 		Group:               settings.Telegram.Group,
 		IdleDuration:        settings.Telegram.IdleDuration,
+		HTTPTimeout:         settings.Telegram.HTTPTimeout(),
 		SuperUsers:          settings.Admin.SuperUsers,
 		Bot:                 spamBot,
 		StartupMsg:          settings.Message.Startup,
@@ -583,6 +585,35 @@ func execute(ctx context.Context, settings *config.Settings, reloadNormalize fun
 		return fmt.Errorf("telegram listener failed, %w", err)
 	}
 	return nil
+}
+
+func newTelegramBot(ctx context.Context, settings config.TelegramSettings, endpoint string,
+	transport http.RoundTripper) (*tbapi.BotAPI, error) {
+	client := &http.Client{Transport: transport, Timeout: settings.HTTPTimeout()}
+	var api *tbapi.BotAPI
+	err := events.RetryTelegramLookup(ctx, "get bot identity", func() error {
+		var err error
+		api, err = tbapi.NewBotAPIWithOptions(settings.Token,
+			tbapi.WithAPIEndpoint(endpoint),
+			tbapi.WithHTTPClient(client),
+			tbapi.WithLogger(telegramLogger{log.Default()}),
+		)
+		if err != nil {
+			return fmt.Errorf("getMe: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("can't make telegram bot: %w", err)
+	}
+	return api, nil
+}
+
+type telegramLogger struct{ *log.Logger }
+
+func (l telegramLogger) Printf(format string, args ...any) {
+	// The SDK controls its own debug output and also labels polling retry messages DEBUG.
+	l.Logger.Printf("[INFO] telegram: "+strings.TrimPrefix(format, "[DEBUG] "), args...)
 }
 
 // makeDB creates database connection based on the settings model

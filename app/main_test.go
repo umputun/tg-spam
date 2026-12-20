@@ -18,9 +18,12 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	tbapi "github.com/OvyFlash/telegram-bot-api"
 	lgr "github.com/go-pkgz/lgr"
 	"github.com/go-pkgz/rest"
 	"github.com/jessevdk/go-flags"
@@ -33,6 +36,126 @@ import (
 	"github.com/umputun/tg-spam/app/storage/engine"
 	"github.com/umputun/tg-spam/lib/spamcheck"
 )
+
+func TestTelegramRequestTimeout(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		method      string
+		httpTimeout time.Duration
+		wantTimeout time.Duration
+	}{
+		{name: "startup default", method: "getMe", wantTimeout: 30 * time.Second},
+		{name: "startup configured", method: "getMe", httpTimeout: 2 * time.Second, wantTimeout: 2 * time.Second},
+		{name: "moderation response body", method: "deleteMessage", httpTimeout: 2 * time.Second, wantTimeout: 2 * time.Second},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var startupRequests atomic.Int32
+				mux := http.NewServeMux()
+				mux.HandleFunc("POST /botTEST/getMe", func(w http.ResponseWriter, r *http.Request) {
+					if tt.method == "getMe" && startupRequests.Add(1) == 1 {
+						start := time.Now()
+						waitForTelegramTimeout(r, tt.wantTimeout+time.Second)
+						assert.ErrorIs(t, r.Context().Err(), context.Canceled)
+						assert.Equal(t, tt.wantTimeout, time.Since(start))
+						return
+					}
+					_, _ = io.WriteString(w, `{"ok":true,"result":{"id":1,"is_bot":true,"first_name":"test"}}`)
+				})
+				mux.HandleFunc("POST /botTEST/deleteMessage", func(w http.ResponseWriter, r *http.Request) {
+					assert.NoError(t, r.ParseForm())
+					_, _ = io.WriteString(w, `{"ok":true,"result":`)
+					if err := http.NewResponseController(w).Flush(); err != nil {
+						t.Errorf("flush response: %v", err)
+						return
+					}
+					waitForTelegramTimeout(r, tt.wantTimeout+time.Second)
+					_, _ = io.WriteString(w, `true}`)
+				})
+				server := httptest.NewTestServer(t, mux)
+				transport := server.Client().Transport
+				api, err := newTelegramBot(
+					t.Context(), config.TelegramSettings{Token: "TEST", Timeout: tt.httpTimeout}, server.URL+"/bot%s/%s", transport,
+				)
+				if tt.method == "getMe" {
+					require.NoError(t, err)
+					assert.Equal(t, int64(1), api.Self.ID)
+					assert.EqualValues(t, 2, startupRequests.Load())
+				} else {
+					require.NoError(t, err)
+					start := time.Now()
+					_, err = api.Request(tbapi.NewDeleteMessage(-123, 42))
+					require.ErrorIs(t, err, context.DeadlineExceeded)
+					assert.Equal(t, tt.wantTimeout, time.Since(start))
+				}
+			})
+		})
+	}
+}
+
+func TestTelegramPollRetriesAfterTimeout(t *testing.T) {
+	const token = "123456789:dummy-Telegram-token"
+	var logs bytes.Buffer
+	previousWriter, previousFlags, previousPrefix := log.Writer(), log.Flags(), log.Prefix()
+	t.Cleanup(func() {
+		log.SetOutput(previousWriter)
+		log.SetFlags(previousFlags)
+		log.SetPrefix(previousPrefix)
+	})
+	lgr.SetupStdLogger(lgr.Out(&logs), lgr.Secret(token))
+
+	synctest.Test(t, func(t *testing.T) {
+		var polls atomic.Int32
+		mux := http.NewServeMux()
+		mux.HandleFunc("POST /bot"+token+"/getMe", func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, `{"ok":true,"result":{"id":1,"is_bot":true,"first_name":"test"}}`)
+		})
+		mux.HandleFunc("POST /bot"+token+"/getUpdates", func(w http.ResponseWriter, r *http.Request) {
+			assert.NoError(t, r.ParseForm())
+			switch polls.Add(1) {
+			case 1:
+				waitForTelegramTimeout(r, 4*time.Second)
+				_, _ = io.WriteString(w, `{"ok":true,"result":[{"update_id":41}]}`)
+			case 2:
+				_, _ = io.WriteString(w, `{"ok":true,"result":[{"update_id":42}]}`)
+			default:
+				waitForTelegramTimeout(r, 4*time.Second)
+				_, _ = io.WriteString(w, `{"ok":true,"result":[]}`)
+			}
+		})
+		server := httptest.NewTestServer(t, mux)
+		transport := server.Client().Transport
+		api, err := newTelegramBot(
+			t.Context(), config.TelegramSettings{Token: token, Timeout: 2 * time.Second}, server.URL+"/bot%s/%s", transport,
+		)
+		require.NoError(t, err)
+		updateConfig := tbapi.NewUpdate(0)
+		updateConfig.Timeout = 1
+		updates := api.GetUpdatesChan(updateConfig)
+		defer func() {
+			api.StopReceivingUpdates()
+			for range updates {
+			}
+		}()
+
+		select {
+		case update := <-updates:
+			assert.Equal(t, 42, update.UpdateID)
+		case <-time.After(10 * time.Second):
+			t.Fatal("no update received after stalled poll")
+		}
+	})
+	assert.Contains(t, logs.String(), "Failed to get updates")
+	assert.Contains(t, logs.String(), "getUpdates")
+	assert.NotContains(t, logs.String(), token)
+}
+
+func waitForTelegramTimeout(r *http.Request, fallback time.Duration) {
+	select {
+	case <-r.Context().Done():
+	case <-time.After(fallback):
+	}
+}
 
 func TestMakeSpamLogger(t *testing.T) {
 	file, err := os.CreateTemp(os.TempDir(), "log")

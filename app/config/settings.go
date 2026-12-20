@@ -5,6 +5,7 @@
 package config
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"reflect"
@@ -74,12 +75,20 @@ type Settings struct {
 	Transient TransientSettings `json:"-" yaml:"-"`
 }
 
+// DefaultTelegramTimeout is the HTTP request deadline for a zero Telegram timeout.
+const DefaultTelegramTimeout = 30 * time.Second
+
 // TelegramSettings contains Telegram-specific settings
 type TelegramSettings struct {
 	Group        string        `json:"group" yaml:"group" db:"telegram_group"`
 	IdleDuration time.Duration `json:"idle_duration" yaml:"idle_duration" db:"telegram_idle_duration"`
 	Timeout      time.Duration `json:"timeout" yaml:"timeout" db:"telegram_timeout"`
 	Token        string        `json:"token" yaml:"token" db:"telegram_token"`
+}
+
+// HTTPTimeout returns the configured Telegram request timeout or its default.
+func (s TelegramSettings) HTTPTimeout() time.Duration {
+	return cmp.Or(s.Timeout, DefaultTelegramTimeout)
 }
 
 // AdminSettings contains admin-related settings
@@ -306,12 +315,20 @@ func New() *Settings {
 	return &Settings{}
 }
 
+// TelegramEnabled reports whether startup will create a Telegram client.
+func (s *Settings) TelegramEnabled() bool {
+	return s.Convert != "only" && s.Telegram.Token != "" && s.Telegram.Group != ""
+}
+
 // Validate checks cross-field invariants that must hold regardless of the config
 // source (CLI flags, database, or the web UI). It is the single validation entry
 // point shared by startup, save-config, and the web save handler, so an invalid
 // combination entered anywhere is rejected before it is persisted rather than
 // bricking the next --confdb startup.
 func (s *Settings) Validate() error {
+	if s.TelegramEnabled() && s.Telegram.HTTPTimeout() < 2*time.Second {
+		return fmt.Errorf("telegram.timeout (%v) must be at least 2s or 0 (uses the default)", s.Telegram.Timeout)
+	}
 	if s.Report.AutoBanThreshold > 0 && s.Report.AutoBanThreshold < s.Report.Threshold {
 		return fmt.Errorf("auto-ban-threshold (%d) must be >= threshold (%d) or 0 (disabled)",
 			s.Report.AutoBanThreshold, s.Report.Threshold)

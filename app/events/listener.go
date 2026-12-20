@@ -7,10 +7,13 @@
 package events
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
+	"net"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,6 +25,7 @@ import (
 	"github.com/hashicorp/go-multierror"
 
 	"github.com/umputun/tg-spam/app/bot"
+	"github.com/umputun/tg-spam/app/config"
 	"github.com/umputun/tg-spam/lib/spamcheck"
 )
 
@@ -50,6 +54,7 @@ type TelegramListener struct {
 	Group                   string        // can be int64 or public group username (without "@" prefix)
 	AdminGroup              string        // can be int64 or public group username (without "@" prefix)
 	IdleDuration            time.Duration // idle timeout to send "idle" message to bots
+	HTTPTimeout             time.Duration // HTTP request timeout for the Telegram bot API
 	SuperUsers              SuperUsers    // list of superusers, can ban and report spam, can't be banned
 	TestingIDs              []int64       // list of chat IDs to test the bot
 	StartupMsg              string        // message to send on startup to the primary chat
@@ -115,27 +120,29 @@ func (l *TelegramListener) Do(ctx context.Context) error {
 
 	// get chat ID for the group we are monitoring
 	var getChatErr error
-	if l.chatID, getChatErr = l.getChatID(l.Group); getChatErr != nil {
+	if l.chatID, getChatErr = l.getChatID(ctx, l.Group); getChatErr != nil {
 		return fmt.Errorf("failed to get chat ID for group %q: %w", l.Group, getChatErr)
 	}
 	log.Printf("[INFO] primary chat ID: %d", l.chatID)
 
-	// resolve the linked channel for this discussion group
-	chatInfo, err := l.TbAPI.GetChat(tbapi.ChatInfoConfig{ChatID: l.chatID})
-	if err != nil {
-		log.Printf("[WARN] failed to get chat info for linked channel resolution: %v", err)
-	} else if chatInfo.LinkedChatID != 0 {
-		l.linkedChannelID = chatInfo.LinkedChatID
-		log.Printf("[INFO] linked channel ID: %d", l.linkedChannelID)
-	}
-
-	if err := l.updateSupers(); err != nil {
-		log.Printf("[WARN] failed to update superusers: %v", err)
+	for _, lookup := range []struct {
+		name string
+		run  func() error
+	}{
+		{name: "resolve linked channel", run: l.resolveLinkedChannel},
+		{name: "update superusers", run: l.updateSupers},
+	} {
+		if err := RetryTelegramLookup(ctx, lookup.name, lookup.run); err != nil {
+			if ctx.Err() != nil || isTelegramTimeout(err) {
+				return err
+			}
+			log.Printf("[WARN] failed to %s: %v", lookup.name, err)
+		}
 	}
 
 	if l.AdminGroup != "" {
 		// get chat ID for the admin group
-		if l.adminChatID, getChatErr = l.getChatID(l.AdminGroup); getChatErr != nil {
+		if l.adminChatID, getChatErr = l.getChatID(ctx, l.AdminGroup); getChatErr != nil {
 			return fmt.Errorf("failed to get chat ID for admin group %q: %w", l.AdminGroup, getChatErr)
 		}
 		log.Printf("[INFO] admin chat ID: %d", l.adminChatID)
@@ -185,7 +192,10 @@ func (l *TelegramListener) Do(ctx context.Context) error {
 	}
 
 	u := tbapi.NewUpdate(0)
-	u.Timeout = 60
+	httpTimeout := cmp.Or(l.HTTPTimeout, config.DefaultTelegramTimeout)
+	// leave time for the request and response to travel outside the long poll
+	reserve := min(5*time.Second, httpTimeout/2)
+	u.Timeout = int(min((httpTimeout-reserve)/time.Second, 60))
 	u.AllowedUpdates = []string{"message", "edited_message", "callback_query", "message_reaction"}
 
 	updates := l.TbAPI.GetUpdatesChan(u)
@@ -885,18 +895,68 @@ func (l *TelegramListener) sendBotResponse(resp bot.Response, chatID int64, noti
 	return nil
 }
 
-func (l *TelegramListener) getChatID(group string) (int64, error) {
-	chatID, err := strconv.ParseInt(group, 10, 64)
-	if err == nil {
+func (l *TelegramListener) getChatID(ctx context.Context, group string) (int64, error) {
+	if chatID, err := strconv.ParseInt(group, 10, 64); err == nil {
 		return chatID, nil
 	}
 
-	chat, err := l.TbAPI.GetChat(tbapi.ChatInfoConfig{SuperGroupUsername: "@" + group})
+	var chat tbapi.ChatFullInfo
+	err := RetryTelegramLookup(ctx, fmt.Sprintf("get chat ID for %q", group), func() error {
+		var err error
+		chat, err = l.TbAPI.GetChat(tbapi.ChatInfoConfig{SuperGroupUsername: "@" + group})
+		if err != nil {
+			return fmt.Errorf("getChat: %w", err)
+		}
+		return nil
+	})
 	if err != nil {
-		return 0, fmt.Errorf("can't get chat for %s: %w", group, err)
+		return 0, err
 	}
 
 	return chat.ID, nil
+}
+
+func (l *TelegramListener) resolveLinkedChannel() error {
+	chatInfo, err := l.TbAPI.GetChat(tbapi.ChatInfoConfig{ChatID: l.chatID})
+	if err != nil {
+		return fmt.Errorf("failed to get chat info: %w", err)
+	}
+	l.linkedChannelID = chatInfo.LinkedChatID
+	if l.linkedChannelID != 0 {
+		log.Printf("[INFO] linked channel ID: %d", l.linkedChannelID)
+	}
+	return nil
+}
+
+// RetryTelegramLookup tries a Telegram read up to three times, retrying only on timeouts.
+func RetryTelegramLookup(ctx context.Context, operation string, lookup func() error) error {
+	const (
+		attempts   = 3
+		retryDelay = 3 * time.Second
+	)
+	for attempt := 1; ctx.Err() == nil; attempt++ {
+		err := lookup()
+		if ctx.Err() != nil {
+			break
+		}
+		if !isTelegramTimeout(err) {
+			return err
+		}
+		if attempt == attempts {
+			return fmt.Errorf("%s timed out after %d attempts: %w", operation, attempts, err)
+		}
+		log.Printf("[WARN] failed to %s: %v, retrying in %v", operation, err, retryDelay)
+		select {
+		case <-ctx.Done():
+		case <-time.After(retryDelay):
+		}
+	}
+	return fmt.Errorf("%s canceled: %w", operation, ctx.Err())
+}
+
+func isTelegramTimeout(err error) bool {
+	timeout, ok := errors.AsType[net.Error](err)
+	return ok && timeout.Timeout()
 }
 
 // updateSupers updates the list of super-users based on the chat administrators fetched from the Telegram API.
