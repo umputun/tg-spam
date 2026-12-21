@@ -157,6 +157,28 @@ func waitForTelegramTimeout(r *http.Request, fallback time.Duration) {
 	}
 }
 
+func TestTelegramLogger_Printf(t *testing.T) {
+	tests := []struct {
+		name   string
+		format string
+		args   []any
+		want   string
+	}{
+		{name: "poll failure is a warning", format: "[DEBUG] Failed to get updates (%s), retrying in 3 seconds...",
+			args: []any{"timeout"}, want: "[WARN] telegram: Failed to get updates (timeout), retrying in 3 seconds...\n"},
+		{name: "request dump stays info", format: "[DEBUG] Endpoint: %s, params: %v", args: []any{"getMe", "map[]"},
+			want: "[INFO] telegram: Endpoint: getMe, params: map[]\n"},
+		{name: "unlabeled line is info", format: "%s", args: []any{"plain"}, want: "[INFO] telegram: plain\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			telegramLogger{log.New(&buf, "", 0)}.Printf(tt.format, tt.args...)
+			assert.Equal(t, tt.want, buf.String())
+		})
+	}
+}
+
 func TestMakeSpamLogger(t *testing.T) {
 	file, err := os.CreateTemp(os.TempDir(), "log")
 	require.NoError(t, err)

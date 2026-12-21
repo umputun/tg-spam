@@ -766,6 +766,10 @@ func TestSettings_Validate(t *testing.T) {
 			s:    &Settings{Telegram: TelegramSettings{Token: "test", Group: "-123", Timeout: 2 * time.Second}},
 		},
 		{
+			name: "zero telegram timeout uses the default",
+			s:    &Settings{Telegram: TelegramSettings{Token: "test", Group: "-123"}},
+		},
+		{
 			name: "web only with missing telegram token",
 			s: &Settings{
 				Server:   ServerSettings{Enabled: true},
