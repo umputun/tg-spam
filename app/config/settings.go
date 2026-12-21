@@ -315,18 +315,13 @@ func New() *Settings {
 	return &Settings{}
 }
 
-// TelegramEnabled reports whether startup will create a Telegram client.
-func (s *Settings) TelegramEnabled() bool {
-	return s.Convert != "only" && s.Telegram.Token != "" && s.Telegram.Group != ""
-}
-
 // Validate checks cross-field invariants that must hold regardless of the config
 // source (CLI flags, database, or the web UI). It is the single validation entry
 // point shared by startup, save-config, and the web save handler, so an invalid
 // combination entered anywhere is rejected before it is persisted rather than
 // bricking the next --confdb startup.
 func (s *Settings) Validate() error {
-	if s.TelegramEnabled() && s.Telegram.HTTPTimeout() < 2*time.Second {
+	if s.IsTelegramEnabled() && s.Telegram.HTTPTimeout() < 2*time.Second {
 		return fmt.Errorf("telegram.timeout (%v) must be at least 2s or 0 (uses the default)", s.Telegram.Timeout)
 	}
 	if s.Report.AutoBanThreshold > 0 && s.Report.AutoBanThreshold < s.Report.Threshold {
@@ -450,6 +445,11 @@ func (s *Settings) IsCASEnabled() bool {
 // IsStartupMessageEnabled returns true if a startup message is configured
 func (s *Settings) IsStartupMessageEnabled() bool {
 	return s.Message.Startup != ""
+}
+
+// IsTelegramEnabled reports whether startup will create a Telegram client.
+func (s *Settings) IsTelegramEnabled() bool {
+	return s.Convert != "only" && s.Telegram.Token != "" && s.Telegram.Group != ""
 }
 
 // zeroAwarePaths lists Settings field paths where the zero value is a meaningful

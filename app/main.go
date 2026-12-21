@@ -416,7 +416,7 @@ func execute(ctx context.Context, settings *config.Settings, reloadNormalize fun
 	}
 
 	convertOnly := settings.Convert == "only"
-	telegramEnabled := settings.TelegramEnabled()
+	telegramEnabled := settings.IsTelegramEnabled()
 	if !settings.Server.Enabled && !convertOnly && !telegramEnabled {
 		return errors.New("telegram token and group are required")
 	}
@@ -612,8 +612,13 @@ func newTelegramBot(ctx context.Context, settings config.TelegramSettings, endpo
 type telegramLogger struct{ *log.Logger }
 
 func (l telegramLogger) Printf(format string, args ...any) {
-	// The SDK controls its own debug output and also labels polling retry messages DEBUG.
-	l.Logger.Printf("[INFO] telegram: "+strings.TrimPrefix(format, "[DEBUG] "), args...)
+	// the SDK labels everything DEBUG, including the poll failure that shows the bot stopped receiving updates
+	format = strings.TrimPrefix(format, "[DEBUG] ")
+	level := "[INFO]"
+	if strings.HasPrefix(format, "Failed to get updates") {
+		level = "[WARN]"
+	}
+	l.Logger.Printf(level+" telegram: "+format, args...)
 }
 
 // makeDB creates database connection based on the settings model
