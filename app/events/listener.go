@@ -465,8 +465,11 @@ func (l *TelegramListener) procEvents(update tbapi.Update) error {
 
 	// skip spam check for anonymous admin posts from this group or from the linked channel.
 	// when admins post "as the group", SenderChat.ID equals the group's chat ID;
-	// when the linked channel posts, SenderChat.ID equals the linked channel ID.
-	if msg.SenderChat.ID != 0 && (msg.SenderChat.ID == fromChat || msg.SenderChat.ID == l.linkedChannelID) {
+	// when the linked channel posts, SenderChat.ID equals the linked channel ID. that ID stays 0 after a failed
+	// startup lookup, so its automatic forwards are also recognized by the flag Telegram sets on them.
+	ownAutoForward := update.Message.IsAutomaticForward && fromChat == l.chatID
+	if msg.SenderChat.ID != 0 &&
+		(msg.SenderChat.ID == fromChat || msg.SenderChat.ID == l.linkedChannelID || ownAutoForward) {
 		log.Printf("[DEBUG] skipping spam check for anonymous admin post from group itself or linked channel")
 		return nil
 	}

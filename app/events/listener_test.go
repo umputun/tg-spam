@@ -4224,7 +4224,7 @@ func TestTelegramListener_AnonymousAdminPostSkipsSpamCheck(t *testing.T) {
 		assert.Empty(t, mockLogger.SaveCalls())
 	})
 
-	t.Run("channel auto-forward should run spam check", func(t *testing.T) {
+	t.Run("channel post without the automatic-forward flag should run spam check", func(t *testing.T) {
 		botMock := &mocks.BotMock{OnMessageFunc: func(msg bot.Message, checkOnly bool) bot.Response {
 			return bot.Response{
 				Send:          true,
@@ -4255,7 +4255,6 @@ func TestTelegramListener_AnonymousAdminPostSkipsSpamCheck(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 
-		// channel auto-forward where sender_chat.id is different from group chat id
 		updMsg := tbapi.Update{
 			Message: &tbapi.Message{
 				Chat: tbapi.Chat{ID: -1001688024850},
@@ -5657,6 +5656,89 @@ func TestTelegramListener_LinkedChannelGetChatFailure(t *testing.T) {
 	// verify bot.OnMessage WAS called — the channel is treated as non-linked and spam-checked
 	assert.Len(t, botMock.OnMessageCalls(), 1)
 	assert.Equal(t, "message from a channel", botMock.OnMessageCalls()[0].Msg.Text)
+}
+
+// a failed startup lookup left the linked channel's posts to the spam checks, which could ban it from its own group
+func TestTelegramListener_AutomaticForwardSkipsSpamCheck(t *testing.T) {
+	const (
+		groupChatID   = int64(-1001688024850)
+		testingChatID = int64(-1001688024851)
+		channelID     = int64(-1001234567890)
+	)
+
+	tests := []struct {
+		name             string
+		linkedChatID     int64
+		lookupErr        error
+		chatID           int64
+		automaticForward bool
+		checked          bool
+	}{
+		{name: "failed lookup, automatic forward in the monitored group", lookupErr: errors.New("connection reset by peer"),
+			chatID: groupChatID, automaticForward: true, checked: false},
+		{name: "failed lookup, channel forward without the flag", lookupErr: errors.New("connection reset by peer"),
+			chatID: groupChatID, automaticForward: false, checked: true},
+		{name: "failed lookup, automatic forward in a testing chat", lookupErr: errors.New("connection reset by peer"),
+			chatID: testingChatID, automaticForward: true, checked: true},
+		{name: "another channel resolved, automatic forward in the monitored group", linkedChatID: -1009999999999,
+			chatID: groupChatID, automaticForward: true, checked: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			updChan := make(chan tbapi.Update, 1)
+			updChan <- tbapi.Update{Message: &tbapi.Message{
+				MessageID:          42,
+				Chat:               tbapi.Chat{ID: tt.chatID},
+				Text:               "channel post",
+				From:               &tbapi.User{ID: 777000, FirstName: "Telegram"},
+				SenderChat:         &tbapi.Chat{ID: channelID, Type: "channel", UserName: "some_channel"},
+				ForwardOrigin:      &tbapi.MessageOrigin{Type: "channel", Chat: &tbapi.Chat{ID: channelID}},
+				IsAutomaticForward: tt.automaticForward,
+				Date:               time.Now().Unix(),
+			}}
+			close(updChan)
+
+			mockLogger := &mocks.SpamLoggerMock{SaveFunc: func(msg *bot.Message, response *bot.Response) {}}
+			mockAPI := &mocks.TbAPIMock{
+				GetChatFunc: func(tbapi.ChatInfoConfig) (tbapi.ChatFullInfo, error) {
+					return tbapi.ChatFullInfo{ID: groupChatID, LinkedChatID: tt.linkedChatID}, tt.lookupErr
+				},
+				RequestFunc: func(tbapi.Chattable) (*tbapi.APIResponse, error) {
+					return &tbapi.APIResponse{Ok: true}, nil
+				},
+				GetChatAdministratorsFunc: func(tbapi.ChatAdministratorsConfig) ([]tbapi.ChatMember, error) {
+					return nil, nil
+				},
+				GetUpdatesChanFunc: func(tbapi.UpdateConfig) tbapi.UpdatesChannel { return updChan },
+			}
+			botMock := &mocks.BotMock{OnMessageFunc: func(msg bot.Message, checkOnly bool) bot.Response {
+				return bot.Response{Send: true, BanInterval: bot.PermanentBanDuration, ChannelID: msg.SenderChat.ID}
+			}}
+			locator, teardown := prepTestLocator(t)
+			defer teardown()
+
+			l := TelegramListener{SpamLogger: mockLogger, TbAPI: mockAPI, Bot: botMock, Locator: locator,
+				Group: fmt.Sprintf("%d", groupChatID), TestingIDs: []int64{testingChatID}, NoSpamReply: true}
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			require.EqualError(t, l.Do(ctx), "telegram update chan closed")
+
+			if !tt.checked {
+				assert.Empty(t, botMock.OnMessageCalls())
+				assert.Empty(t, mockLogger.SaveCalls())
+				assert.Empty(t, mockAPI.RequestCalls())
+				return
+			}
+			assert.Len(t, botMock.OnMessageCalls(), 1)
+			assert.Len(t, mockLogger.SaveCalls(), 1)
+			require.Len(t, mockAPI.RequestCalls(), 1)
+			ban, ok := mockAPI.RequestCalls()[0].C.(tbapi.BanChatSenderChatConfig)
+			require.True(t, ok)
+			assert.Equal(t, tt.chatID, ban.ChatID)
+			assert.Equal(t, channelID, ban.SenderChatID)
+		})
+	}
 }
 
 func TestTelegramListener_PrivateChatStoresUser(t *testing.T) {

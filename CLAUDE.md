@@ -133,7 +133,7 @@
 - Anonymous admin posts (where `SenderChat.ID == group chat ID`) skip spam check entirely
 - Linked channel (resolved via `ChatFullInfo.LinkedChatID` at startup) is treated as superuser for `/ban`, `/spam`, `/warn` commands
 - An anonymous admin of the monitored group (`From` = `GroupAnonymousBot`, `SenderChat.ID == Chat.ID == l.chatID`) is also treated as superuser for `/ban`, `/spam`, `/warn`, via `isAnonymousGroupAdmin` in `fromSuper`. The check compares against `l.chatID`, never `msg.Chat.ID` alone or `isChatAllowed`, so an anonymous admin of any other group the bot is in (including `TestingIDs` chats and the admin chat) is not a superuser there
-- Linked channel messages also skip spam checking (same as anonymous admin posts)
+- Linked channel messages also skip spam checking (same as anonymous admin posts). `procEvents` also skips `IsAutomaticForward` posts in the monitored group (`fromChat == l.chatID`), so the channel's posts stay unchecked when the startup lookup failed and `linkedChannelID` is 0. Posts typed in the group as the channel carry no such flag and are checked in that case
 - `isLinkedChannel(msg)` helper checks `l.linkedChannelID != 0 && msg.SenderChat != nil && msg.SenderChat.ID == l.linkedChannelID`
 - `channelDisplayName` resolves display name from `*tbapi.Chat`: UserName > Title > `channel_<ID>`
 - `ReportBan` uses `https://t.me/<username>` links for channels (not `tg://user` which doesn't resolve negative IDs); plain name+ID for channels without username
