@@ -4255,7 +4255,6 @@ func TestTelegramListener_AnonymousAdminPostSkipsSpamCheck(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 
-		// channel post without the automatic-forward flag, sender_chat.id is different from group chat id
 		updMsg := tbapi.Update{
 			Message: &tbapi.Message{
 				Chat: tbapi.Chat{ID: -1001688024850},
