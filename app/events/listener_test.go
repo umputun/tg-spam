@@ -4224,7 +4224,7 @@ func TestTelegramListener_AnonymousAdminPostSkipsSpamCheck(t *testing.T) {
 		assert.Empty(t, mockLogger.SaveCalls())
 	})
 
-	t.Run("channel auto-forward should run spam check", func(t *testing.T) {
+	t.Run("channel post without the automatic-forward flag should run spam check", func(t *testing.T) {
 		botMock := &mocks.BotMock{OnMessageFunc: func(msg bot.Message, checkOnly bool) bot.Response {
 			return bot.Response{
 				Send:          true,
@@ -4255,7 +4255,7 @@ func TestTelegramListener_AnonymousAdminPostSkipsSpamCheck(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 
-		// channel auto-forward where sender_chat.id is different from group chat id
+		// channel post without the automatic-forward flag, sender_chat.id is different from group chat id
 		updMsg := tbapi.Update{
 			Message: &tbapi.Message{
 				Chat: tbapi.Chat{ID: -1001688024850},
@@ -5660,7 +5660,7 @@ func TestTelegramListener_LinkedChannelGetChatFailure(t *testing.T) {
 }
 
 // a failed startup lookup left the linked channel's posts to the spam checks, which could ban it from its own group
-func TestTelegramListener_AutomaticForwardGetChatFailure(t *testing.T) {
+func TestTelegramListener_AutomaticForwardSkipsSpamCheck(t *testing.T) {
 	const (
 		groupChatID   = int64(-1001688024850)
 		testingChatID = int64(-1001688024851)
@@ -5669,13 +5669,20 @@ func TestTelegramListener_AutomaticForwardGetChatFailure(t *testing.T) {
 
 	tests := []struct {
 		name             string
+		linkedChatID     int64
+		lookupErr        error
 		chatID           int64
 		automaticForward bool
 		checked          bool
 	}{
-		{name: "automatic forward in the monitored group", chatID: groupChatID, automaticForward: true, checked: false},
-		{name: "channel forward without the flag", chatID: groupChatID, automaticForward: false, checked: true},
-		{name: "automatic forward in a testing chat", chatID: testingChatID, automaticForward: true, checked: true},
+		{name: "failed lookup, automatic forward in the monitored group", lookupErr: errors.New("connection reset by peer"),
+			chatID: groupChatID, automaticForward: true, checked: false},
+		{name: "failed lookup, channel forward without the flag", lookupErr: errors.New("connection reset by peer"),
+			chatID: groupChatID, automaticForward: false, checked: true},
+		{name: "failed lookup, automatic forward in a testing chat", lookupErr: errors.New("connection reset by peer"),
+			chatID: testingChatID, automaticForward: true, checked: true},
+		{name: "another channel resolved, automatic forward in the monitored group", linkedChatID: -1009999999999,
+			chatID: groupChatID, automaticForward: true, checked: false},
 	}
 
 	for _, tt := range tests {
@@ -5696,7 +5703,7 @@ func TestTelegramListener_AutomaticForwardGetChatFailure(t *testing.T) {
 			mockLogger := &mocks.SpamLoggerMock{SaveFunc: func(msg *bot.Message, response *bot.Response) {}}
 			mockAPI := &mocks.TbAPIMock{
 				GetChatFunc: func(tbapi.ChatInfoConfig) (tbapi.ChatFullInfo, error) {
-					return tbapi.ChatFullInfo{}, errors.New("connection reset by peer")
+					return tbapi.ChatFullInfo{ID: groupChatID, LinkedChatID: tt.linkedChatID}, tt.lookupErr
 				},
 				RequestFunc: func(tbapi.Chattable) (*tbapi.APIResponse, error) {
 					return &tbapi.APIResponse{Ok: true}, nil
