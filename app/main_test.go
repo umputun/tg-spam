@@ -181,10 +181,8 @@ func TestTelegramLogger_Printf(t *testing.T) {
 	}
 }
 
-// mainArgsEnv carries the newline-separated command line from runMain to Test_mainProcess.
 const mainArgsEnv = "TG_SPAM_TEST_MAIN_ARGS"
 
-// Test_mainProcess is the child side of runMain and does nothing in a regular test run.
 func Test_mainProcess(_ *testing.T) {
 	args, ok := os.LookupEnv(mainArgsEnv)
 	if !ok {
@@ -194,8 +192,6 @@ func Test_mainProcess(_ *testing.T) {
 	main()
 }
 
-// runMain calls main() in a child process, as main can exit, installs a signal handler and replaces the
-// global loggers. The child gets no host environment, so it can't enable telegram or redirect the storage.
 func runMain(t *testing.T, args ...string) (output string, exitCode int) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
@@ -204,7 +200,6 @@ func runMain(t *testing.T, args ...string) (output string, exitCode int) {
 	cmdArgs := []string{"-test.run=^Test_mainProcess$"}
 	env := []string{mainArgsEnv + "=" + strings.Join(args, "\n")}
 	if covDir := flag.Lookup("test.gocoverdir").Value.String(); covDir != "" {
-		// the flag covers a normal return from main, the variable covers os.Exit
 		cmdArgs = append(cmdArgs, "-test.gocoverdir="+covDir)
 		env = append(env, "GOCOVERDIR="+covDir)
 	}
