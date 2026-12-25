@@ -718,35 +718,36 @@ func Test_makeDetectorMetaChecks(t *testing.T) {
 	const minMsgLen = 50
 	shortText := strings.Repeat("a", minMsgLen-5)
 	tests := []struct {
-		name   string
-		check  string
-		enable func(*config.Settings)
-		req    spamcheck.Request
+		name    string
+		check   string
+		enable  func(*config.Settings)
+		req     spamcheck.Request
+		details string
 	}{
 		{"links limit", "links", func(s *config.Settings) { s.Meta.LinksLimit = 1 },
-			spamcheck.Request{Msg: "text", Meta: spamcheck.MetaData{Links: 2}}},
+			spamcheck.Request{Msg: "text", Meta: spamcheck.MetaData{Links: 2}}, "too many links 2/1"},
 		{"mentions limit", "mentions", func(s *config.Settings) { s.Meta.MentionsLimit = 1 },
-			spamcheck.Request{Msg: "text", Meta: spamcheck.MetaData{Mentions: 2}}},
+			spamcheck.Request{Msg: "text", Meta: spamcheck.MetaData{Mentions: 2}}, "too many mentions 2/1"},
 		{"video only", "videos", func(s *config.Settings) { s.Meta.VideosOnly = true },
-			spamcheck.Request{Msg: shortText, Meta: spamcheck.MetaData{HasVideo: true}}},
+			spamcheck.Request{Msg: shortText, Meta: spamcheck.MetaData{HasVideo: true}}, "video with short text (45 chars)"},
 		{"audio only", "audio", func(s *config.Settings) { s.Meta.AudiosOnly = true },
-			spamcheck.Request{Msg: shortText, Meta: spamcheck.MetaData{HasAudio: true}}},
+			spamcheck.Request{Msg: shortText, Meta: spamcheck.MetaData{HasAudio: true}}, "audio with short text (45 chars)"},
 		{"links only", "link-only", func(s *config.Settings) { s.Meta.LinksOnly = true },
-			spamcheck.Request{Msg: "https://example.com"}},
+			spamcheck.Request{Msg: "https://example.com"}, "message contains links only"},
 		{"mention only", "mention-only", func(s *config.Settings) { s.Meta.MentionOnly = true },
-			spamcheck.Request{Msg: "@user 3", Meta: spamcheck.MetaData{Mentions: 1}}},
+			spamcheck.Request{Msg: "@user 3", Meta: spamcheck.MetaData{Mentions: 1}}, "message contains mentions only"},
 		{"forward", "forward", func(s *config.Settings) { s.Meta.Forward = true },
-			spamcheck.Request{Msg: "text", Meta: spamcheck.MetaData{HasForward: true}}},
+			spamcheck.Request{Msg: "text", Meta: spamcheck.MetaData{HasForward: true}}, "forwarded message"},
 		{"keyboard", "keyboard", func(s *config.Settings) { s.Meta.Keyboard = true },
-			spamcheck.Request{Msg: "text", Meta: spamcheck.MetaData{HasKeyboard: true}}},
+			spamcheck.Request{Msg: "text", Meta: spamcheck.MetaData{HasKeyboard: true}}, "message with keyboard"},
 		{"contact only", "contact", func(s *config.Settings) { s.Meta.ContactOnly = true },
-			spamcheck.Request{Meta: spamcheck.MetaData{HasContact: true}}},
+			spamcheck.Request{Meta: spamcheck.MetaData{HasContact: true}}, "contact without text"},
 		{"username symbols", "username-symbols", func(s *config.Settings) { s.Meta.UsernameSymbols = "$" },
-			spamcheck.Request{Msg: "text", UserName: "ca$h"}},
+			spamcheck.Request{Msg: "text", UserName: "ca$h"}, "username contains prohibited symbol '$'"},
 		{"giveaway", "giveaway", func(s *config.Settings) { s.Meta.Giveaway = true },
-			spamcheck.Request{Msg: "text", Meta: spamcheck.MetaData{HasGiveaway: true}}},
+			spamcheck.Request{Msg: "text", Meta: spamcheck.MetaData{HasGiveaway: true}}, "giveaway message"},
 		{"external reply", "external-reply", func(s *config.Settings) { s.Meta.ExternalReply = true },
-			spamcheck.Request{Msg: "text", Meta: spamcheck.MetaData{HasExternalReply: true}}},
+			spamcheck.Request{Msg: "text", Meta: spamcheck.MetaData{HasExternalReply: true}}, "external reply"},
 	}
 
 	for _, tt := range tests {
@@ -764,6 +765,7 @@ func Test_makeDetectorMetaChecks(t *testing.T) {
 			idx := slices.IndexFunc(cr, hasName)
 			require.GreaterOrEqual(t, idx, 0, "%s must run when enabled", tt.check)
 			assert.True(t, cr[idx].Spam)
+			assert.Equal(t, tt.details, cr[idx].Details)
 			assert.True(t, spam)
 		})
 	}
