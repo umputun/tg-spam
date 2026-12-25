@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"io"
 	"log"
@@ -12,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -175,6 +177,112 @@ func TestTelegramLogger_Printf(t *testing.T) {
 			var buf bytes.Buffer
 			telegramLogger{log.New(&buf, "", 0)}.Printf(tt.format, tt.args...)
 			assert.Equal(t, tt.want, buf.String())
+		})
+	}
+}
+
+const mainArgsEnv = "TG_SPAM_TEST_MAIN_ARGS"
+
+func Test_mainProcess(_ *testing.T) {
+	args, ok := os.LookupEnv(mainArgsEnv)
+	if !ok {
+		return
+	}
+	os.Args = append([]string{"tg-spam"}, strings.Split(args, "\n")...)
+	main()
+}
+
+func runMain(t *testing.T, args ...string) (output string, exitCode int) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+
+	cmdArgs := []string{"-test.run=^Test_mainProcess$"}
+	env := []string{mainArgsEnv + "=" + strings.Join(args, "\n")}
+	if covDir := flag.Lookup("test.gocoverdir").Value.String(); covDir != "" {
+		cmdArgs = append(cmdArgs, "-test.gocoverdir="+covDir)
+		env = append(env, "GOCOVERDIR="+covDir)
+	}
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	cmd := exec.CommandContext(ctx, exe, cmdArgs...) //nolint:gosec // runs this test binary
+	cmd.Dir = t.TempDir()
+	cmd.Env = env
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, ctx.Err(), "main did not finish: %s", out)
+	if err != nil {
+		var exitErr *exec.ExitError
+		require.ErrorAs(t, err, &exitErr, "%s", out)
+	}
+	return string(out), cmd.ProcessState.ExitCode()
+}
+
+func Test_main(t *testing.T) {
+	writeSamples := func(t *testing.T, spam string) (dir string) {
+		t.Helper()
+		dir = t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, samplesSpamFile), []byte(spam+"\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, samplesHamFile), []byte("ham sample\n"), 0o600))
+		return dir
+	}
+	presetSpam := func(t *testing.T, dbFile string) []string {
+		t.Helper()
+		db, err := engine.NewSqlite(dbFile, "gr1")
+		require.NoError(t, err)
+		defer db.Close()
+		store, err := storage.NewSamples(t.Context(), db)
+		require.NoError(t, err)
+		res, err := store.Read(t.Context(), storage.SampleTypeSpam, storage.SampleOriginPreset)
+		require.NoError(t, err)
+		return res
+	}
+
+	t.Run("settings from the command line", func(t *testing.T) {
+		dbFile := filepath.Join(t.TempDir(), "main.db")
+		samples := writeSamples(t, "cli sample")
+
+		out, code := runMain(t, "--instance-id=gr1", "--db="+dbFile, "--files.samples="+samples,
+			"--files.dynamic="+t.TempDir(), "--convert=only")
+		require.Equal(t, 0, code, out)
+		assert.Equal(t, []string{"cli sample"}, presetSpam(t, dbFile))
+		assert.FileExists(t, filepath.Join(samples, samplesSpamFile+".loaded"))
+	})
+
+	t.Run("settings saved by save-config are used with confdb, command line path wins", func(t *testing.T) {
+		dbFile := filepath.Join(t.TempDir(), "main.db")
+		stored, override := writeSamples(t, "stored sample"), writeSamples(t, "override sample")
+
+		out, code := runMain(t, "--instance-id=gr1", "--db="+dbFile, "--files.samples="+stored,
+			"--files.dynamic="+t.TempDir(), "--convert=only", "save-config")
+		require.Equal(t, 0, code, out)
+		assert.Empty(t, presetSpam(t, dbFile), "save-config must not start the application")
+
+		out, code = runMain(t, "--instance-id=gr1", "--db="+dbFile, "--confdb", "--files.samples="+override)
+		require.Equal(t, 0, code, "without the stored convert=only this run fails on missing telegram settings: %s", out)
+		assert.Equal(t, []string{"override sample"}, presetSpam(t, dbFile))
+		assert.FileExists(t, filepath.Join(stored, samplesSpamFile), "stored samples dir must stay untouched")
+	})
+
+	failures := []struct {
+		name string
+		args []string
+		code int
+		out  string
+	}{
+		{name: "help", args: []string{"--help"}, code: 2, out: "Application Options"},
+		{name: "unknown flag", args: []string{"--no-such-flag"}, code: 1, out: "cli error"},
+		{name: "invalid settings", args: []string{"--max-short-msg-count=-1"}, code: 1,
+			out: "max-short-msg-count (-1) must be >= 0"},
+		{name: "confdb without stored settings", args: []string{"--confdb", "--db=./empty.db"}, code: 1,
+			out: "failed to load configuration from database"},
+		{name: "telegram settings missing", args: []string{"--db=./main.db"}, code: 1,
+			out: "telegram token and group are required"},
+	}
+	for _, tt := range failures {
+		t.Run(tt.name, func(t *testing.T) {
+			out, code := runMain(t, tt.args...)
+			assert.Equal(t, tt.code, code, out)
+			assert.Contains(t, out, tt.out)
 		})
 	}
 }
@@ -599,6 +707,127 @@ func Test_makeDetector(t *testing.T) {
 		_, ok := stickerResp(cr)
 		assert.False(t, ok, "sticker check must not run when disabled")
 	})
+}
+
+func Test_makeDetectorMetaChecks(t *testing.T) {
+	const minMsgLen = 50
+	shortText := strings.Repeat("a", minMsgLen-5)
+	tests := []struct {
+		name    string
+		check   string
+		enable  func(*config.Settings)
+		req     spamcheck.Request
+		details string
+	}{
+		{"links limit", "links", func(s *config.Settings) { s.Meta.LinksLimit = 1 },
+			spamcheck.Request{Msg: "text", Meta: spamcheck.MetaData{Links: 2}}, "too many links 2/1"},
+		{"mentions limit", "mentions", func(s *config.Settings) { s.Meta.MentionsLimit = 1 },
+			spamcheck.Request{Msg: "text", Meta: spamcheck.MetaData{Mentions: 2}}, "too many mentions 2/1"},
+		{"video only", "videos", func(s *config.Settings) { s.Meta.VideosOnly = true },
+			spamcheck.Request{Msg: shortText, Meta: spamcheck.MetaData{HasVideo: true}}, "video with short text (45 chars)"},
+		{"audio only", "audio", func(s *config.Settings) { s.Meta.AudiosOnly = true },
+			spamcheck.Request{Msg: shortText, Meta: spamcheck.MetaData{HasAudio: true}}, "audio with short text (45 chars)"},
+		{"links only", "link-only", func(s *config.Settings) { s.Meta.LinksOnly = true },
+			spamcheck.Request{Msg: "https://example.com"}, "message contains links only"},
+		{"mention only", "mention-only", func(s *config.Settings) { s.Meta.MentionOnly = true },
+			spamcheck.Request{Msg: "@user 3", Meta: spamcheck.MetaData{Mentions: 1}}, "message contains mentions only"},
+		{"forward", "forward", func(s *config.Settings) { s.Meta.Forward = true },
+			spamcheck.Request{Msg: "text", Meta: spamcheck.MetaData{HasForward: true}}, "forwarded message"},
+		{"keyboard", "keyboard", func(s *config.Settings) { s.Meta.Keyboard = true },
+			spamcheck.Request{Msg: "text", Meta: spamcheck.MetaData{HasKeyboard: true}}, "message with keyboard"},
+		{"contact only", "contact", func(s *config.Settings) { s.Meta.ContactOnly = true },
+			spamcheck.Request{Meta: spamcheck.MetaData{HasContact: true}}, "contact without text"},
+		{"username symbols", "username-symbols", func(s *config.Settings) { s.Meta.UsernameSymbols = "$" },
+			spamcheck.Request{Msg: "text", UserName: "ca$h"}, "username contains prohibited symbol '$'"},
+		{"giveaway", "giveaway", func(s *config.Settings) { s.Meta.Giveaway = true },
+			spamcheck.Request{Msg: "text", Meta: spamcheck.MetaData{HasGiveaway: true}}, "giveaway message"},
+		{"external reply", "external-reply", func(s *config.Settings) { s.Meta.ExternalReply = true },
+			spamcheck.Request{Msg: "text", Meta: spamcheck.MetaData{HasExternalReply: true}}, "external reply"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			settings := makeTestSettings()
+			settings.MinMsgLen = minMsgLen
+			settings.Meta.LinksLimit, settings.Meta.MentionsLimit = -1, -1
+			hasName := func(r spamcheck.Response) bool { return r.Name == tt.check }
+
+			_, cr := makeDetector(settings).Check(tt.req)
+			assert.False(t, slices.ContainsFunc(cr, hasName), "%s must not run when disabled", tt.check)
+
+			tt.enable(settings)
+			spam, cr := makeDetector(settings).Check(tt.req)
+			idx := slices.IndexFunc(cr, hasName)
+			require.GreaterOrEqual(t, idx, 0, "%s must run when enabled", tt.check)
+			assert.True(t, cr[idx].Spam)
+			assert.Equal(t, tt.details, cr[idx].Details)
+			assert.True(t, spam)
+		})
+	}
+}
+
+func Test_makeDetectorAbnormalSpacing(t *testing.T) {
+	settings := makeTestSettings()
+	settings.AbnormalSpace = config.AbnormalSpaceSettings{
+		Enabled: true, SpaceRatioThreshold: 0.3, ShortWordRatioThreshold: 0.7, ShortWordLen: 3, MinWords: 5,
+	}
+
+	res := makeDetector(settings)
+	assert.True(t, res.AbnormalSpacing.Enabled)
+	assert.InDelta(t, 0.3, res.AbnormalSpacing.SpaceRatioThreshold, 0.0001)
+	assert.InDelta(t, 0.7, res.AbnormalSpacing.ShortWordRatioThreshold, 0.0001)
+	assert.Equal(t, 3, res.AbnormalSpacing.ShortWordLen)
+	assert.Equal(t, 5, res.AbnormalSpacing.MinWordsCount)
+}
+
+func Test_makeDetectorOpenAIRequest(t *testing.T) {
+	var body []byte
+	var auth string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth = r.Header.Get("Authorization")
+		body, _ = io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant",` +
+			`"content":"{\"spam\":true,\"reason\":\"ad\",\"confidence\":90}"}}]}`))
+	}))
+	defer ts.Close()
+
+	settings := makeTestSettings()
+	settings.OpenAI.Token = "openai-token"
+	settings.OpenAI.APIBase = ts.URL
+	settings.OpenAI.Model = "test-model"
+	settings.OpenAI.Prompt = "custom prompt"
+
+	spam, cr := makeDetector(settings).Check(spamcheck.Request{Msg: "message to judge", UserID: "123"})
+	assert.True(t, spam, "%+v", cr)
+	assert.Equal(t, "Bearer openai-token", auth)
+	assert.Contains(t, string(body), `"model":"test-model"`)
+	assert.Contains(t, string(body), "custom prompt")
+}
+
+func Test_makeDetectorGeminiRequest(t *testing.T) {
+	var body []byte
+	var urlPath, apiKey string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		urlPath, apiKey = r.URL.Path, r.Header.Get("x-goog-api-key")
+		body, _ = io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"candidates":[{"finishReason":"STOP","content":{"role":"model",` +
+			`"parts":[{"text":"{\"spam\":true,\"reason\":\"ad\",\"confidence\":90}"}]}}]}`))
+	}))
+	defer ts.Close()
+	t.Setenv("GOOGLE_GEMINI_BASE_URL", ts.URL)
+
+	settings := makeTestSettings()
+	settings.Gemini.Token = "gemini-token"
+	settings.Gemini.Model = "test-model"
+	settings.Gemini.Prompt = "custom prompt"
+
+	spam, cr := makeDetector(settings).Check(spamcheck.Request{Msg: "message to judge", UserID: "123"})
+	assert.True(t, spam, "%+v", cr)
+	assert.Equal(t, "gemini-token", apiKey)
+	assert.Contains(t, urlPath, "test-model")
+	assert.Contains(t, string(body), "custom prompt")
 }
 
 func Test_initLuaPlugins(t *testing.T) {
