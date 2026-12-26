@@ -410,7 +410,7 @@ func TestSpamFilter_OnMessage(t *testing.T) {
 			},
 		},
 		{
-			name: "spam in quoted/reply-to text from external channel",
+			name: "reply-to text stays out of the checked message",
 			message: Message{
 				Text: "Есть в наличии",
 				From: User{ID: 1, Username: "user1"},
@@ -433,9 +433,10 @@ func TestSpamFilter_OnMessage(t *testing.T) {
 				CheckResults:  []spamcheck.Response{{Name: "test", Spam: true, Details: "spam"}},
 			},
 			wantRequest: spamcheck.Request{
-				Msg:      "Есть в наличии\nМефедрон VHQ Кристалл 1г",
-				UserID:   "1",
-				UserName: "user1",
+				Msg:       "Есть в наличии",
+				ReplyText: "Мефедрон VHQ Кристалл 1г",
+				UserID:    "1",
+				UserName:  "user1",
 			},
 		},
 		{
@@ -468,7 +469,7 @@ func TestSpamFilter_OnMessage(t *testing.T) {
 			},
 		},
 		{
-			name: "empty main text with spam in reply-to",
+			name: "empty main text with reply-to text",
 			message: Message{
 				Text: "",
 				From: User{ID: 1, Username: "user1"},
@@ -491,9 +492,10 @@ func TestSpamFilter_OnMessage(t *testing.T) {
 				CheckResults:  []spamcheck.Response{{Name: "test", Spam: true, Details: "spam"}},
 			},
 			wantRequest: spamcheck.Request{
-				Msg:      "\nspam in quoted message",
-				UserID:   "1",
-				UserName: "user1",
+				Msg:       "",
+				ReplyText: "spam in quoted message",
+				UserID:    "1",
+				UserName:  "user1",
 			},
 		},
 		{
@@ -591,7 +593,7 @@ func TestSpamFilter_OnMessage(t *testing.T) {
 			det := &mocks.DetectorMock{
 				CheckFunc: func(req spamcheck.Request) (bool, []spamcheck.Response) {
 					if tc.wantRequest != (spamcheck.Request{}) {
-						// OnMessage stores any appended quote/reply text in Quote so
+						// OnMessage stores the appended quote in Quote so
 						// AuthoredText() yields the user's own text; verify that, then
 						// normalize Quote before comparing the rest against wantRequest.
 						assert.Equal(t, tc.message.Text, req.AuthoredText())
@@ -621,6 +623,101 @@ func TestSpamFilter_OnMessage(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSpamFilter_OnMessageReply(t *testing.T) {
+	const longParent = "an ordinary parent message, long enough to pass the length limit"
+	newFilter := func(t *testing.T, setup func(cfg *tgspam.Config)) *SpamFilter {
+		cfg := tgspam.Config{MaxAllowedEmoji: 2, MinMsgLen: 15, FirstMessageOnly: true, FirstMessagesCount: 1}
+		if setup != nil {
+			setup(&cfg)
+		}
+		det := tgspam.NewDetector(cfg)
+		_, err := det.LoadStopWords(strings.NewReader("в личку"))
+		require.NoError(t, err)
+		det.WithMetaChecks(tgspam.ImagesCheck(15), tgspam.VideosCheck(15), tgspam.AudioCheck(15),
+			tgspam.LinkOnlyCheck(), tgspam.MentionOnlyCheck())
+		return NewSpamFilter(det, SpamConfig{})
+	}
+	reply := func(id int, text, parent string) Message {
+		msg := Message{ID: id, Text: text, From: User{ID: 7, Username: "user"}}
+		msg.ReplyTo.Text = parent
+		return msg
+	}
+
+	tests := []struct {
+		name string
+		msg  func() Message
+		spam bool
+	}{
+		{"parent with too many emoji", func() Message { return reply(1, "4", "ура 😀😀😀") }, false},
+		{"parent with a stop phrase", func() Message { return reply(1, "понял", "не пишите в личку") }, false},
+		{"stop phrase in the reply itself", func() Message { return reply(1, "пишите в личку", "привет") }, true},
+		{"stop phrase in the quote", func() Message {
+			msg := reply(1, "есть", "")
+			msg.Quote = "пишите в личку"
+			return msg
+		}, true},
+		{"photo replying to a long message", func() Message {
+			msg := reply(1, "", longParent)
+			msg.Image = &Image{}
+			return msg
+		}, false},
+		{"photo without a parent", func() Message {
+			msg := reply(1, "", "")
+			msg.Image = &Image{}
+			return msg
+		}, true},
+		{"photo replying to a link", func() Message {
+			msg := reply(1, "", "https://example.com/a/long/enough/link")
+			msg.Image = &Image{}
+			return msg
+		}, false},
+		{"video replying to a long message", func() Message {
+			msg := reply(1, "вот", longParent)
+			msg.WithVideo = true
+			return msg
+		}, false},
+		{"audio replying to a long message", func() Message {
+			msg := reply(1, "", longParent)
+			msg.WithAudio = true
+			return msg
+		}, false},
+		{"link replying to a message with words", func() Message { return reply(1, "https://go.dev", longParent) }, false},
+		{"link without a parent", func() Message { return reply(1, "https://go.dev", "") }, true},
+		{"mention replying to a message with words", func() Message {
+			msg := reply(1, "@friend", longParent)
+			msg.Entities = &[]Entity{{Type: "mention"}}
+			return msg
+		}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resp := newFilter(t, nil).OnMessage(tt.msg(), true)
+			assert.Equal(t, tt.spam, resp.BanInterval > 0, "%v", resp.CheckResults)
+		})
+	}
+
+	t.Run("short reply to a long message does not approve", func(t *testing.T) {
+		filter := newFilter(t, nil)
+		filter.OnMessage(reply(1, "4", longParent), false)
+		assert.False(t, filter.IsApprovedUser(7))
+		filter.OnMessage(reply(2, longParent, ""), false)
+		assert.True(t, filter.IsApprovedUser(7))
+	})
+
+	t.Run("same reply counts as a repeat only for the same parent", func(t *testing.T) {
+		filter := newFilter(t, func(cfg *tgspam.Config) {
+			cfg.DuplicateDetection.Threshold = 3
+			cfg.DuplicateDetection.Window = time.Hour
+		})
+		for i, parent := range []string{"first", "second", "third", "first"} {
+			resp := filter.OnMessage(reply(i+1, "спасибо", parent), false)
+			assert.Zero(t, resp.BanInterval, "reply to %s", parent)
+		}
+		resp := filter.OnMessage(reply(5, "спасибо", "first"), false)
+		assert.Positive(t, resp.BanInterval)
+	})
 }
 
 func TestSpamFilter_UpdateSpam(t *testing.T) {

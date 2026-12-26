@@ -337,6 +337,37 @@ func TestVideosCheck(t *testing.T) {
 	}
 }
 
+func TestMetaChecks_ReplyText(t *testing.T) {
+	const long = "a parent message of more than twenty characters"
+	image, video, audio := spamcheck.MetaData{Images: 1}, spamcheck.MetaData{HasVideo: true}, spamcheck.MetaData{HasAudio: true}
+	mention := spamcheck.MetaData{Mentions: 1}
+	tests := []struct {
+		name  string
+		check MetaCheck
+		req   spamcheck.Request
+		spam  bool
+	}{
+		{"image, long parent", ImagesCheck(20), spamcheck.Request{ReplyText: long, Meta: image}, false},
+		{"image, short parent", ImagesCheck(20), spamcheck.Request{ReplyText: "short", Meta: image}, true},
+		{"image, any parent, no min length", ImagesCheck(0), spamcheck.Request{ReplyText: "short", Meta: image}, false},
+		{"video, long parent", VideosCheck(20), spamcheck.Request{Msg: "look", ReplyText: long, Meta: video}, false},
+		{"video, short parent", VideosCheck(20), spamcheck.Request{ReplyText: "short", Meta: video}, true},
+		{"audio, long parent", AudioCheck(20), spamcheck.Request{ReplyText: long, Meta: audio}, false},
+		{"audio, short parent", AudioCheck(20), spamcheck.Request{ReplyText: "short", Meta: audio}, true},
+		{"link, parent with words", LinkOnlyCheck(), spamcheck.Request{Msg: "https://a.com", ReplyText: "where?"}, false},
+		{"link, parent is a link", LinkOnlyCheck(), spamcheck.Request{Msg: "https://a.com", ReplyText: "https://b.com"}, true},
+		{"no text, parent is a link", LinkOnlyCheck(), spamcheck.Request{ReplyText: "https://b.com"}, false},
+		{"links in the parent only", LinksCheck(0), spamcheck.Request{Msg: "ok", ReplyText: "https://b.com"}, false},
+		{"mention, parent with words", MentionOnlyCheck(), spamcheck.Request{Msg: "@a", ReplyText: "who?", Meta: mention}, false},
+		{"mention, parent is a mention", MentionOnlyCheck(), spamcheck.Request{Msg: "@a", ReplyText: "@b", Meta: mention}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.spam, tt.check(tt.req).Spam)
+		})
+	}
+}
+
 func TestForwardedCheck(t *testing.T) {
 	tests := []struct {
 		name     string

@@ -74,14 +74,16 @@ func (d *duplicateDetector) check(req spamcheck.Request) spamcheck.Response {
 		return spamcheck.Response{Name: "duplicate", Spam: false, Details: "invalid user id"}
 	}
 
-	// a message with no text of its own carries only the quoted or replied-to text in Msg, so every
+	// a message with no text of its own has only the quoted or replied-to text to hash, so every
 	// caption-less item of an album posted as a reply would hash the same
 	if strings.TrimSpace(req.AuthoredText()) == "" {
 		d.forgetMessage(userID, req.Meta.MessageID)
 		return spamcheck.Response{Name: "duplicate", Spam: false, Details: "empty message skipped"}
 	}
 
-	count, extraIDs, isEdit := d.trackMessage(userID, req.Msg, req.Meta.MessageID)
+	// the same short reply ("thanks") to different messages is not a repeat
+	text := req.TextWithReply()
+	count, extraIDs, isEdit := d.trackMessage(userID, text, req.Meta.MessageID)
 
 	// if this is an edit of an already-handled message, don't re-trigger spam detection
 	if isEdit {
@@ -89,7 +91,7 @@ func (d *duplicateDetector) check(req spamcheck.Request) spamcheck.Response {
 	}
 
 	if count >= d.threshold {
-		msgHash := d.hash(req.Msg)
+		msgHash := d.hash(text)
 		return spamcheck.Response{
 			Name:           "duplicate",
 			Spam:           true,

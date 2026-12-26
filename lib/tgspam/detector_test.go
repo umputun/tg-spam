@@ -4345,7 +4345,7 @@ func TestDetector_WithJevChecker(t *testing.T) {
 	})
 }
 
-// pins the quoted-text ban: bot.OnMessage appends quote/reply text to Msg, so the gibberish
+// pins the quoted-text ban: bot.OnMessage appends quoted text to Msg, so the gibberish
 // question must not judge a reply by text the sender did not write
 func TestDetector_JevGibberishSkippedForQuotedMessages(t *testing.T) {
 	const mash = "dsfg dfgh ewrt xczv dsfh"
@@ -4360,6 +4360,8 @@ func TestDetector_JevGibberishSkippedForQuotedMessages(t *testing.T) {
 			[]string{"spam"}, false},
 		{"text reply quoting gibberish is not", spamcheck.Request{Msg: "what is this\n" + mash, Quote: mash},
 			[]string{"spam"}, false},
+		{"gibberish in a plain reply is judged", spamcheck.Request{Msg: mash, ReplyText: "what is this"},
+			[]string{"gibberish", "spam"}, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

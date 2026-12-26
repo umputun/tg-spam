@@ -129,8 +129,8 @@ func newJevChecker(client HTTPClient, params JevConfig) (*jevChecker, error) {
 	return &jevChecker{client: client, params: params}, nil
 }
 
-// check checks if a text is spam using the jev API. askGibberish is false when msg carries text the
-// sender did not write (quoted or replied-to), since the gibberish answer overrides the spam verdict.
+// check checks if a text is spam using the jev API. askGibberish is false when msg carries quoted
+// text the sender did not write, since the gibberish answer overrides the spam verdict.
 func (j *jevChecker) check(ctx context.Context, msg string, history []spamcheck.Request,
 	askGibberish bool) (spam bool, cr spamcheck.Response) {
 	if j.client == nil {

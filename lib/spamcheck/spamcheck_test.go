@@ -123,6 +123,25 @@ func TestRequest_AuthoredText(t *testing.T) {
 	}
 }
 
+func TestRequest_TextWithReply(t *testing.T) {
+	tests := []struct {
+		name     string
+		request  Request
+		expected string
+	}{
+		{name: "no reply returns Msg", request: Request{Msg: "hello"}, expected: "hello"},
+		{name: "reply text appended", request: Request{Msg: "hello", ReplyText: "parent"}, expected: "hello\nparent"},
+		{name: "empty Msg with reply text", request: Request{ReplyText: "parent"}, expected: "\nparent"},
+		{name: "quote already in Msg", request: Request{Msg: "hello\nquoted", Quote: "quoted"}, expected: "hello\nquoted"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.expected, tt.request.TextWithReply())
+		})
+	}
+}
+
 func TestChecksToString(t *testing.T) {
 	tests := []struct {
 		name     string
