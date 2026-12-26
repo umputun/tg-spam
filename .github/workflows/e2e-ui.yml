@@ -29,7 +29,7 @@ jobs:
         # 1.27 is both the minimum go.mod declares and what the docker image is built with
         go: ["1.27"]
     env:
-      PLAYWRIGHT_GO_VERSION: v0.6100.0 # keep in sync with mxschmitt/playwright-go in go.mod
+      PLAYWRIGHT_GO_VERSION: v0.6401.0 # keep in sync with mxschmitt/playwright-go in go.mod
 
     steps:
       - name: checkout

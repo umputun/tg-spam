@@ -23,6 +23,7 @@ type pageImpl struct {
 	touchscreen     *touchscreenImpl
 	timeoutSettings *timeoutSettings
 	browserContext  *browserContextImpl
+	framesMu        sync.RWMutex
 	frames          []Frame
 	workers         []Worker
 	mainFrame       Frame
@@ -209,7 +210,7 @@ func (p *pageImpl) Frame(options ...PageFrameOptions) Frame {
 		matcher = newURLMatcher(option.URL, p.browserContext.options.BaseURL)
 	}
 
-	for _, f := range p.frames {
+	for _, f := range p.Frames() {
 		// When a name is specified, match strictly by name and never consult the
 		// URL, matching upstream.
 		if option.Name != nil {
@@ -227,7 +228,9 @@ func (p *pageImpl) Frame(options ...PageFrameOptions) Frame {
 }
 
 func (p *pageImpl) Frames() []Frame {
-	return p.frames
+	p.framesMu.RLock()
+	defer p.framesMu.RUnlock()
+	return slices.Clone(p.frames)
 }
 
 func (p *pageImpl) SetDefaultNavigationTimeout(timeout float64) {
@@ -310,9 +313,8 @@ func (p *pageImpl) URL() string {
 
 func (p *pageImpl) Unroute(url any, handlers ...routeHandler) error {
 	p.Lock()
-	defer p.Unlock()
-
 	removed, remaining, err := unroute(p.routes, url, handlers...)
+	p.Unlock()
 	if err != nil {
 		return err
 	}
@@ -320,7 +322,9 @@ func (p *pageImpl) Unroute(url any, handlers ...routeHandler) error {
 }
 
 func (p *pageImpl) unrouteInternal(removed []*routeHandlerEntry, remaining []*routeHandlerEntry, behavior *UnrouteBehavior) error {
+	p.Lock()
 	p.routes = remaining
+	p.Unlock()
 	err := p.updateInterceptionPatterns()
 	if err != nil {
 		return err
@@ -353,12 +357,16 @@ func (p *pageImpl) UnrouteAll(options ...PageUnrouteAllOptions) error {
 		behavior = options[0].Behavior
 	}
 	p.Lock()
-	defer p.Unlock()
+	removed := p.routes
+	p.Unlock()
 	defer p.disposeHarRouters()
-	return p.unrouteInternal(p.routes, []*routeHandlerEntry{}, behavior)
+	return p.unrouteInternal(removed, []*routeHandlerEntry{}, behavior)
 }
 
-func (p *pageImpl) Content() (string, error) {
+func (p *pageImpl) Content(options ...PageContentOptions) (string, error) {
+	if len(options) == 1 {
+		return p.mainFrame.Content(FrameContentOptions(options[0]))
+	}
 	return p.mainFrame.Content()
 }
 
@@ -376,24 +384,12 @@ func (p *pageImpl) Goto(url string, options ...PageGotoOptions) (Response, error
 	return p.mainFrame.Goto(url)
 }
 
-// navigationTimeoutOverride returns the channel overrides that resolve the
-// configured navigation timeout when the caller supplied no per-call timeout.
-// The protocol requires a timeout on the navigation methods, so without this the
-// serializer would inject a hardcoded 30s instead of honoring SetDefaultNavigationTimeout.
-func (p *pageImpl) navigationTimeoutOverride(timeout *float64) map[string]any {
-	overrides := map[string]any{}
-	if timeout == nil {
-		overrides["timeout"] = p.timeoutSettings.NavigationTimeout()
-	}
-	return overrides
-}
-
 func (p *pageImpl) Reload(options ...PageReloadOptions) (Response, error) {
 	var timeout *float64
 	if len(options) == 1 {
 		timeout = options[0].Timeout
 	}
-	channel, err := p.channel.Send("reload", options, p.navigationTimeoutOverride(timeout))
+	channel, err := p.channel.SendWithTimeout("reload", resolveNavigationTimeout(p.timeoutSettings, timeout), options)
 	if err != nil {
 		return nil, err
 	}
@@ -416,7 +412,7 @@ func (p *pageImpl) GoBack(options ...PageGoBackOptions) (Response, error) {
 	if len(options) == 1 {
 		timeout = options[0].Timeout
 	}
-	channel, err := p.channel.Send("goBack", options, p.navigationTimeoutOverride(timeout))
+	channel, err := p.channel.SendWithTimeout("goBack", resolveNavigationTimeout(p.timeoutSettings, timeout), options)
 	if err != nil {
 		return nil, err
 	}
@@ -433,7 +429,7 @@ func (p *pageImpl) GoForward(options ...PageGoForwardOptions) (Response, error) 
 	if len(options) == 1 {
 		timeout = options[0].Timeout
 	}
-	channel, err := p.channel.Send("goForward", options, p.navigationTimeoutOverride(timeout))
+	channel, err := p.channel.SendWithTimeout("goForward", resolveNavigationTimeout(p.timeoutSettings, timeout), options)
 	if err != nil {
 		return nil, err
 	}
@@ -539,7 +535,11 @@ func (p *pageImpl) Screenshot(options ...PageScreenshotOptions) ([]byte, error) 
 			overrides["mask"] = masks
 		}
 	}
-	data, err := p.channel.Send("screenshot", options, overrides)
+	var screenshotTimeout *float64
+	if len(options) == 1 {
+		screenshotTimeout = options[0].Timeout
+	}
+	data, err := p.channel.SendWithTimeout("screenshot", resolveTimeout(p.timeoutSettings, screenshotTimeout), options, overrides)
 	if err != nil {
 		return nil, err
 	}
@@ -613,7 +613,7 @@ func (p *pageImpl) waiterForEvent(event string, options ...PageWaitForEventOptio
 	return waiter.WaitForEvent(p, event, predicate)
 }
 
-func (p *pageImpl) waiterForRequest(url any, options ...PageExpectRequestOptions) *waiter {
+func (p *pageImpl) waiterForRequest(urlOrPredicate any, options ...PageExpectRequestOptions) *waiter {
 	option := PageExpectRequestOptions{}
 	if len(options) == 1 {
 		option = options[0]
@@ -622,10 +622,18 @@ func (p *pageImpl) waiterForRequest(url any, options ...PageExpectRequestOptions
 		option.Timeout = Float(p.timeoutSettings.Timeout())
 	}
 	var matcher *urlMatcher
-	if url != nil {
-		matcher = newURLMatcher(url, p.browserContext.options.BaseURL)
+	var matchRequest func(Request) bool
+	switch v := urlOrPredicate.(type) {
+	case nil:
+	case func(Request) bool:
+		matchRequest = v
+	default:
+		matcher = newURLMatcher(urlOrPredicate, p.browserContext.options.BaseURL)
 	}
 	predicate := func(req *requestImpl) bool {
+		if matchRequest != nil {
+			return matchRequest(req)
+		}
 		if matcher != nil {
 			return matcher.Matches(req.URL())
 		}
@@ -639,7 +647,7 @@ func (p *pageImpl) waiterForRequest(url any, options ...PageExpectRequestOptions
 	return waiter.WaitForEvent(p, "request", predicate)
 }
 
-func (p *pageImpl) waiterForResponse(url any, options ...PageExpectResponseOptions) *waiter {
+func (p *pageImpl) waiterForResponse(urlOrPredicate any, options ...PageExpectResponseOptions) *waiter {
 	option := PageExpectResponseOptions{}
 	if len(options) == 1 {
 		option = options[0]
@@ -648,12 +656,20 @@ func (p *pageImpl) waiterForResponse(url any, options ...PageExpectResponseOptio
 		option.Timeout = Float(p.timeoutSettings.Timeout())
 	}
 	var matcher *urlMatcher
-	if url != nil {
-		matcher = newURLMatcher(url, p.browserContext.options.BaseURL)
+	var matchResponse func(Response) bool
+	switch v := urlOrPredicate.(type) {
+	case nil:
+	case func(Response) bool:
+		matchResponse = v
+	default:
+		matcher = newURLMatcher(urlOrPredicate, p.browserContext.options.BaseURL)
 	}
-	predicate := func(req *responseImpl) bool {
+	predicate := func(res *responseImpl) bool {
+		if matchResponse != nil {
+			return matchResponse(res)
+		}
 		if matcher != nil {
-			return matcher.Matches(req.URL())
+			return matcher.Matches(res.URL())
 		}
 		return true
 	}
@@ -731,16 +747,16 @@ func (p *pageImpl) ExpectPopup(cb func() error, options ...PageExpectPopupOption
 	return ret.(*pageImpl), err
 }
 
-func (p *pageImpl) ExpectResponse(url any, cb func() error, options ...PageExpectResponseOptions) (Response, error) {
-	ret, err := p.waiterForResponse(url, options...).RunAndWait(cb)
+func (p *pageImpl) ExpectResponse(urlOrPredicate any, cb func() error, options ...PageExpectResponseOptions) (Response, error) {
+	ret, err := p.waiterForResponse(urlOrPredicate, options...).RunAndWait(cb)
 	if ret == nil {
 		return nil, err
 	}
 	return ret.(*responseImpl), err
 }
 
-func (p *pageImpl) ExpectRequest(url any, cb func() error, options ...PageExpectRequestOptions) (Request, error) {
-	ret, err := p.waiterForRequest(url, options...).RunAndWait(cb)
+func (p *pageImpl) ExpectRequest(urlOrPredicate any, cb func() error, options ...PageExpectRequestOptions) (Request, error) {
+	ret, err := p.waiterForRequest(urlOrPredicate, options...).RunAndWait(cb)
 	if ret == nil {
 		return nil, err
 	}
@@ -788,8 +804,8 @@ func (p *pageImpl) ExpectWorker(cb func() error, options ...PageExpectWorkerOpti
 
 func (p *pageImpl) Route(url any, handler routeHandler, times ...int) error {
 	p.Lock()
-	defer p.Unlock()
 	p.routes = slices.Insert(p.routes, 0, newRouteHandlerEntry(newURLMatcher(url, p.browserContext.options.BaseURL), handler, times...))
+	p.Unlock()
 	return p.updateInterceptionPatterns()
 }
 
@@ -1017,6 +1033,7 @@ func newPage(parent *channelOwner, objectType string, guid string, initializer m
 	bt.setEventSubscriptionMapping(map[string]string{
 		"console":         "console",
 		"dialog":          "dialog",
+		"dialogclosed":    "dialogClosed",
 		"request":         "request",
 		"response":        "response",
 		"requestfinished": "requestFinished",
@@ -1044,13 +1061,16 @@ func (p *pageImpl) onBinding(binding *bindingCallImpl) {
 
 func (p *pageImpl) onFrameAttached(frame *frameImpl) {
 	frame.page = p
+	p.framesMu.Lock()
 	p.frames = append(p.frames, frame)
+	p.framesMu.Unlock()
 	p.Emit("frameattached", frame)
 	p.browserContext.Emit("frameattached", frame)
 }
 
 func (p *pageImpl) onFrameDetached(frame *frameImpl) {
 	frame.detached = true
+	p.framesMu.Lock()
 	frames := make([]Frame, 0)
 	for i := 0; i < len(p.frames); i++ {
 		if p.frames[i] != frame {
@@ -1060,6 +1080,7 @@ func (p *pageImpl) onFrameDetached(frame *frameImpl) {
 	if len(frames) != len(p.frames) {
 		p.frames = frames
 	}
+	p.framesMu.Unlock()
 	// Remove the frame from its parent's childFrames so ChildFrames() doesn't
 	// keep returning a detached ghost frame (matches upstream).
 	if frame.parentFrame != nil {
@@ -1084,16 +1105,20 @@ func (p *pageImpl) onRoute(route *routeImpl) {
 	p.Unlock()
 
 	checkInterceptionIfNeeded := func() {
+		// Do not hold the page mutex across the protocol round-trip; dispatch
+		// may need to run other handlers before the reply can be delivered.
 		p.Lock()
-		defer p.Unlock()
-		if len(p.routes) == 0 {
-			_, err := p.connection.WrapAPICall(func() (any, error) {
-				err := p.updateInterceptionPatterns()
-				return nil, err
-			}, true)
-			if err != nil {
-				logger.Error("could not update interception patterns", "error", err)
-			}
+		empty := len(p.routes) == 0
+		p.Unlock()
+		if !empty {
+			return
+		}
+		_, err := p.connection.WrapAPICall(func() (any, error) {
+			err := p.updateInterceptionPatterns()
+			return nil, err
+		}, true)
+		if err != nil {
+			logger.Error("could not update interception patterns", "error", err)
 		}
 	}
 
@@ -1108,15 +1133,18 @@ func (p *pageImpl) onRoute(route *routeImpl) {
 		if !handlerEntry.Matches(url) {
 			continue
 		}
-		if !slices.ContainsFunc(p.routes, func(entry *routeHandlerEntry) bool {
+		p.Lock()
+		stillListed := slices.ContainsFunc(p.routes, func(entry *routeHandlerEntry) bool {
 			return entry == handlerEntry
-		}) {
-			continue
-		}
-		if handlerEntry.WillExceed() {
+		})
+		if stillListed && handlerEntry.WillExceed() {
 			p.routes = slices.DeleteFunc(p.routes, func(rhe *routeHandlerEntry) bool {
 				return rhe == handlerEntry
 			})
+		}
+		p.Unlock()
+		if !stillListed {
+			continue
 		}
 		handled := handlerEntry.Handle(route)
 		checkInterceptionIfNeeded()
@@ -1129,7 +1157,9 @@ func (p *pageImpl) onRoute(route *routeImpl) {
 }
 
 func (p *pageImpl) updateInterceptionPatterns() error {
+	p.Lock()
 	patterns := prepareInterceptionPatterns(p.routes)
+	p.Unlock()
 	_, err := p.channel.Send("setNetworkInterceptionPatterns", map[string]any{
 		"patterns": patterns,
 	})
@@ -1220,6 +1250,10 @@ func (p *pageImpl) TextContent(selector string, options ...PageTextContentOption
 		return p.mainFrame.TextContent(selector, FrameTextContentOptions(options[0]))
 	}
 	return p.mainFrame.TextContent(selector)
+}
+
+func (p *pageImpl) WebMCP() WebMCP {
+	return p.mainFrame.WebMCP()
 }
 
 func (p *pageImpl) Video() Video {
@@ -1371,7 +1405,11 @@ func (p *pageImpl) GetByAltText(text any, options ...PageGetByAltTextOptions) Lo
 			exact = true
 		}
 	}
-	return p.Locator(getByAltTextSelector(text, exact))
+	selector, err := getByAltTextSelector(text, exact)
+	if err != nil {
+		return newErrorLocator(p.mainFrame.(*frameImpl), err)
+	}
+	return p.Locator(selector)
 }
 
 func (p *pageImpl) GetByLabel(text any, options ...PageGetByLabelOptions) Locator {
@@ -1381,7 +1419,11 @@ func (p *pageImpl) GetByLabel(text any, options ...PageGetByLabelOptions) Locato
 			exact = true
 		}
 	}
-	return p.Locator(getByLabelSelector(text, exact))
+	selector, err := getByLabelSelector(text, exact)
+	if err != nil {
+		return newErrorLocator(p.mainFrame.(*frameImpl), err)
+	}
+	return p.Locator(selector)
 }
 
 func (p *pageImpl) GetByPlaceholder(text any, options ...PageGetByPlaceholderOptions) Locator {
@@ -1391,18 +1433,38 @@ func (p *pageImpl) GetByPlaceholder(text any, options ...PageGetByPlaceholderOpt
 			exact = true
 		}
 	}
-	return p.Locator(getByPlaceholderSelector(text, exact))
+	selector, err := getByPlaceholderSelector(text, exact)
+	if err != nil {
+		return newErrorLocator(p.mainFrame.(*frameImpl), err)
+	}
+	return p.Locator(selector)
+}
+
+func (p *pageImpl) GetByRef(ref string) Locator {
+	return p.Locator("aria-ref=" + ref)
 }
 
 func (p *pageImpl) GetByRole(role AriaRole, options ...PageGetByRoleOptions) Locator {
 	if len(options) == 1 {
-		return p.Locator(getByRoleSelector(role, LocatorGetByRoleOptions(options[0])))
+		selector, err := getByRoleSelector(role, LocatorGetByRoleOptions(options[0]))
+		if err != nil {
+			return newErrorLocator(p.mainFrame.(*frameImpl), err)
+		}
+		return p.Locator(selector)
 	}
-	return p.Locator(getByRoleSelector(role))
+	selector, err := getByRoleSelector(role)
+	if err != nil {
+		return newErrorLocator(p.mainFrame.(*frameImpl), err)
+	}
+	return p.Locator(selector)
 }
 
 func (p *pageImpl) GetByTestId(testId any) Locator {
-	return p.Locator(getByTestIdSelector(getTestIdAttributeName(), testId))
+	selector, err := getByTestIdSelector(getTestIdAttributeName(), testId)
+	if err != nil {
+		return newErrorLocator(p.mainFrame.(*frameImpl), err)
+	}
+	return p.Locator(selector)
 }
 
 func (p *pageImpl) GetByText(text any, options ...PageGetByTextOptions) Locator {
@@ -1412,7 +1474,11 @@ func (p *pageImpl) GetByText(text any, options ...PageGetByTextOptions) Locator 
 			exact = true
 		}
 	}
-	return p.Locator(getByTextSelector(text, exact))
+	selector, err := getByTextSelector(text, exact)
+	if err != nil {
+		return newErrorLocator(p.mainFrame.(*frameImpl), err)
+	}
+	return p.Locator(selector)
 }
 
 func (p *pageImpl) GetByTitle(text any, options ...PageGetByTitleOptions) Locator {
@@ -1422,11 +1488,15 @@ func (p *pageImpl) GetByTitle(text any, options ...PageGetByTitleOptions) Locato
 			exact = true
 		}
 	}
-	return p.Locator(getByTitleSelector(text, exact))
+	selector, err := getByTitleSelector(text, exact)
+	if err != nil {
+		return newErrorLocator(p.mainFrame.(*frameImpl), err)
+	}
+	return p.Locator(selector)
 }
 
-func (p *pageImpl) FrameLocator(selector string) FrameLocator {
-	return p.mainFrame.FrameLocator(selector)
+func (p *pageImpl) FrameLocator(selector ...string) FrameLocator {
+	return p.mainFrame.FrameLocator(selector...)
 }
 
 func (p *pageImpl) OnClose(fn func(Page)) {
@@ -1443,6 +1513,10 @@ func (p *pageImpl) OnCrash(fn func(Page)) {
 
 func (p *pageImpl) OnDialog(fn func(Dialog)) {
 	p.On("dialog", fn)
+}
+
+func (p *pageImpl) OnDialogClosed(fn func(Dialog)) {
+	p.On("dialogclosed", fn)
 }
 
 func (p *pageImpl) OnDOMContentLoaded(fn func(Page)) {
@@ -1542,7 +1616,11 @@ func (p *pageImpl) updateWebSocketInterceptionPatterns() error {
 }
 
 func (p *pageImpl) AriaSnapshot(options ...PageAriaSnapshotOptions) (string, error) {
-	result, err := p.mainFrame.(*frameImpl).channel.Send("ariaSnapshot", options)
+	var ariaTimeout *float64
+	if len(options) == 1 {
+		ariaTimeout = options[0].Timeout
+	}
+	result, err := p.mainFrame.(*frameImpl).channel.SendWithTimeout("ariaSnapshot", resolveTimeout(p.timeoutSettings, ariaTimeout), options)
 	if err != nil {
 		return "", err
 	}

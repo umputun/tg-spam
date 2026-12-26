@@ -26,7 +26,8 @@ type StepStart struct {
 	EventID *string `json:"event_id,omitzero"`
 	//lint:ignore U1000 accessed via reflection for JSON marshaling
 	eventType string `const:"step.start" json:"event_type"`
-	Index     int    `json:"index"`
+	// Required. The 0-based index of the step.
+	Index int `json:"index"`
 	// A step in the interaction.
 	Step Step `json:"step"`
 }
@@ -135,8 +136,20 @@ func (s *StepStart) GetStepRetrievalResult() *RetrievalResultStep {
 	return s.GetStep().RetrievalResultStep
 }
 
+func (s *StepStart) GetStepSystemInput() *SystemInputStep {
+	return s.GetStep().SystemInputStep
+}
+
 func (s *StepStart) GetStepThought() *ThoughtStep {
 	return s.GetStep().ThoughtStep
+}
+
+func (s *StepStart) GetStepToolSearchCall() *ToolSearchCallStep {
+	return s.GetStep().ToolSearchCallStep
+}
+
+func (s *StepStart) GetStepToolSearchResult() *ToolSearchResultStep {
+	return s.GetStep().ToolSearchResultStep
 }
 
 func (s *StepStart) GetStepURLContextCall() *URLContextCallStep {

@@ -618,6 +618,8 @@ func (d *Detector) WithOpenAIChecker(client openAIClient, config OpenAIConfig) {
 }
 
 // WithGeminiChecker sets a geminiChecker for spam checking.
+// The client's API version is used as is. A genai client for the Gemini Developer API uses v1 by default, set
+// HTTPOptions.APIVersion to "v1beta" in its config for models available there only, like gemini-flash-latest.
 func (d *Detector) WithGeminiChecker(client geminiClient, config GeminiConfig) {
 	d.geminiChecker = newGeminiChecker(client, config)
 }
