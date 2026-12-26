@@ -955,6 +955,8 @@ It is truly a **bad idea** to run the server without basic auth protection, as i
   - `user_id` - user id
   - `user_name` - username
 
+  The response is sent after all checks finish, LLM checks included, so set the client timeout accordingly. The server drops the connection without a response if a check takes longer than 75 seconds.
+
 - `GET /check/{user_id}` - returns status and optional details about detected spammer by user ID.
   - Response format:
     ```json

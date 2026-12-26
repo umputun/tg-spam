@@ -2281,6 +2281,68 @@ func TestTemplateRendering(t *testing.T) {
 		})
 	}
 }
+func TestServer_SlowCheckOutlivesWriteTimeout(t *testing.T) {
+	const writeTimeout, slow = 100 * time.Millisecond, 300 * time.Millisecond
+	hash, err := rest.GenerateBcryptHash("test")
+	require.NoError(t, err)
+
+	srv := NewServer(Config{
+		Version:  "dev",
+		AuthHash: hash,
+		Detector: &mocks.DetectorMock{CheckFunc: func(spamcheck.Request) (bool, []spamcheck.Response) {
+			time.Sleep(slow)
+			return true, []spamcheck.Response{{Name: "openai", Spam: true, Details: "slow verdict"}}
+		}},
+		SpamFilter: &mocks.SpamFilterMock{UpdateSpamFunc: func(string) error {
+			time.Sleep(slow)
+			return nil
+		}},
+	})
+	ts := httptest.NewUnstartedServer(srv.handler())
+	ts.Config.ReadTimeout, ts.Config.WriteTimeout = writeTimeout, writeTimeout
+	ts.Start()
+	defer ts.Close()
+
+	post := func(t *testing.T, path, contentType, body string, htmx bool) (*http.Response, error) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodPost, ts.URL+path, strings.NewReader(body))
+		require.NoError(t, err)
+		req.Header.Set("Content-Type", contentType)
+		req.SetBasicAuth("tg-spam", "test")
+		if htmx {
+			req.Header.Set("HX-Request", "true")
+		}
+		return ts.Client().Do(req)
+	}
+
+	tests := []struct {
+		name, contentType, body string
+		htmx                    bool
+	}{
+		{name: "api", contentType: "application/json", body: `{"msg":"some message","user_id":"123"}`},
+		{name: "htmx form", contentType: "application/x-www-form-urlencoded", body: "msg=some+message&user_id=123", htmx: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resp, err := post(t, "/check", tt.contentType, tt.body, tt.htmx)
+			require.NoError(t, err)
+			defer resp.Body.Close()
+			assert.Equal(t, http.StatusOK, resp.StatusCode)
+			body, err := io.ReadAll(resp.Body)
+			require.NoError(t, err)
+			assert.Contains(t, string(body), "slow verdict")
+		})
+	}
+
+	t.Run("other routes keep the server timeout", func(t *testing.T) {
+		resp, err := post(t, "/update/spam", "application/json", `{"msg":"some message"}`, false)
+		if err == nil {
+			resp.Body.Close()
+		}
+		require.ErrorIs(t, err, io.EOF)
+	})
+}
+
 func TestServer_RunCrossOriginProtection(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

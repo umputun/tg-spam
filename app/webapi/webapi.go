@@ -53,6 +53,10 @@ var tmpl = template.Must(template.ParseFS(templateFS, "assets/*.html", "assets/c
 // startTime tracks when the server started
 var startTime = time.Now()
 
+// checkWriteTimeout limits writing the POST /check response, counted from the start of the check.
+// it covers two LLM providers at the default 30s request timeout each.
+const checkWriteTimeout = 75 * time.Second
+
 // Server is a web API server.
 type Server struct {
 	Config
@@ -149,8 +153,8 @@ func NewServer(cfg Config) *Server {
 	return &Server{Config: cfg}
 }
 
-// Run starts server and accepts requests checking for spam messages.
-func (s *Server) Run(ctx context.Context) error {
+// handler makes the root handler with all middlewares and routes.
+func (s *Server) handler() http.Handler {
 	router := routegroup.New(http.NewServeMux())
 	router.Use(rest.Recoverer(log.Default()))
 	router.Use(logger.New(logger.Log(log.Default()), logger.Prefix("[DEBUG]")).Handler)
@@ -173,9 +177,12 @@ func (s *Server) Run(ctx context.Context) error {
 		log.Printf("[WARN] basic auth disabled, access to webapi is not protected")
 	}
 
-	router = s.routes(router) // setup routes
+	return s.routes(router)
+}
 
-	srv := &http.Server{Addr: s.ListenAddr, Handler: router, ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second}
+// Run starts server and accepts requests checking for spam messages.
+func (s *Server) Run(ctx context.Context) error {
+	srv := &http.Server{Addr: s.ListenAddr, Handler: s.handler(), ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second}
 	go func() {
 		<-ctx.Done()
 		if err := srv.Shutdown(ctx); err != nil {
@@ -344,6 +351,11 @@ func (s *Server) routes(router *routegroup.Bundle) *routegroup.Bundle {
 // checkMsgHandler handles POST /check request.
 // it gets message text and user id from request body and returns spam status and check results.
 func (s *Server) checkMsgHandler(w http.ResponseWriter, r *http.Request) {
+	// LLM checks run one after another and can take longer than the server's write timeout
+	if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(checkWriteTimeout)); err != nil {
+		log.Printf("[WARN] can't extend write deadline for check: %v", err)
+	}
+
 	type CheckResultDisplay struct {
 		Spam   bool
 		Checks []spamcheck.Response
