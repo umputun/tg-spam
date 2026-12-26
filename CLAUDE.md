@@ -48,6 +48,13 @@
 - Define routes with groups: `router.Mount("/api").Route(func(r *routegroup.Bundle) {...})`
 - Start server: `srv := &http.Server{Addr: addr, Handler: router}; srv.ListenAndServe()`
 
+### Web UI Libraries
+- The web UI loads nothing from an outside host: Bootstrap, bootstrap-icons (with both fonts) and htmx are unmodified upstream files in `app/webapi/assets/lib/`, served under `/lib/` through their own `newStaticFS` allow-list in `routes`
+- Everything under `/lib/` is cached by browsers for a year as `immutable`, so its address must change with its content. To upgrade a library, add the file under a name with the new version and update the allow-list, `heads.html` and `TestServer_StaticFiles`. The icon fonts keep their names: the icons css adds a hash to their addresses
+- Never put `styles.css` or a page under `/lib/`, their addresses have no version
+- `/lib/` is gzipped because the server's 5s `WriteTimeout` cuts off the uncompressed files on slow links (`bootstrap.min.css` at 500 kbit/s)
+- Addresses in `href`/`src` stay root-relative (`/lib/...`), a proxy in front of the UI can rewrite those; the font addresses inside the icons css stay relative to the css file
+
 ## Code Style
 - Format: Use `gofmt` (enforced by linter) - exclude mocks: `gofmt -s -w $(find . -type f -name "*.go" -not -path "./vendor/*" -not -path "*/mocks/*")`
 - goimports: `goimports -w $(find . -type f -name "*.go" -not -path "./vendor/*" -not -path "*/mocks/*")`
