@@ -34,6 +34,42 @@ History:
 	})
 }
 
+func TestParseLLMResponse(t *testing.T) {
+	tests := []struct {
+		name    string
+		content string
+		want    llmResponse
+		wantErr string
+	}{
+		{name: "spam", content: `{"spam": true, "reason": "ad", "confidence": 95}`,
+			want: llmResponse{IsSpam: true, Reason: "ad", Confidence: 95}},
+		{name: "ham", content: `{"spam": false, "reason": "ok", "confidence": 90}`,
+			want: llmResponse{IsSpam: false, Reason: "ok", Confidence: 90}},
+		{name: "verdict only", content: `{"spam": true}`, want: llmResponse{IsSpam: true}},
+		{name: "empty object", content: `{}`, wantErr: "no spam verdict in response: {}"},
+		{name: "null verdict", content: `{"spam": null, "reason": "ok"}`,
+			wantErr: `no spam verdict in response: {"spam": null, "reason": "ok"}`},
+		{name: "verdict missing", content: `{"reason": "ok", "confidence": 90}`,
+			wantErr: `no spam verdict in response: {"reason": "ok", "confidence": 90}`},
+		{name: "null document", content: `null`, wantErr: "no spam verdict in response: null"},
+		{name: "not json", content: `bad`,
+			wantErr: "can't unmarshal response: bad - invalid character 'b' looking for beginning of value"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := parseLLMResponse(tt.content)
+			if tt.wantErr != "" {
+				require.EqualError(t, err, tt.wantErr)
+				assert.Equal(t, llmResponse{}, got)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
 func TestRunLLMProviderCheck(t *testing.T) {
 	t.Run("success", func(t *testing.T) {
 		calls := 0

@@ -2,6 +2,7 @@ package tgspam
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -44,6 +45,25 @@ func runLLMProviderCheck(ctx context.Context, name, errorPrefix string, retryCou
 		Spam: resp.IsSpam, Name: name,
 		Details: strings.TrimSuffix(resp.Reason, ".") + ", confidence: " + fmt.Sprintf("%d%%", resp.Confidence),
 	}
+}
+
+// parseLLMResponse decodes the model's json answer. An answer without a verdict is an error, because
+// reading it as ham would let a veto-mode provider clear spam found by other checks.
+func parseLLMResponse(content string) (llmResponse, error) {
+	var parsed struct {
+		llmResponse
+		IsSpam *bool `json:"spam"`
+	}
+	if err := json.Unmarshal([]byte(content), &parsed); err != nil {
+		return llmResponse{}, fmt.Errorf("can't unmarshal response: %s - %w", content, err)
+	}
+	if parsed.IsSpam == nil {
+		return llmResponse{}, fmt.Errorf("no spam verdict in response: %s", content)
+	}
+
+	resp := parsed.llmResponse
+	resp.IsSpam = *parsed.IsSpam
+	return resp, nil
 }
 
 func appendHistoryToLLMMessage(msg string, history []spamcheck.Request) string {

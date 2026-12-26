@@ -95,6 +95,19 @@ func TestGeminiChecker_Check(t *testing.T) {
 			details.Error.Error())
 	})
 
+	t.Run("missing verdict", func(t *testing.T) {
+		clientMock.GenerateContentFunc = func(ctx context.Context, model string, contents []*genai.Content,
+			config *genai.GenerateContentConfig) (*genai.GenerateContentResponse, error) {
+			return &genai.GenerateContentResponse{
+				Candidates: []*genai.Candidate{{Content: &genai.Content{Parts: []*genai.Part{{Text: `{}`}}}}},
+			}, nil
+		}
+		spam, details := checker.check(context.Background(), "some text", nil)
+		assert.False(t, spam)
+		assert.Equal(t, "Gemini error: no spam verdict in response: {}", details.Details)
+		assert.EqualError(t, details.Error, "no spam verdict in response: {}")
+	})
+
 	t.Run("no candidates", func(t *testing.T) {
 		clientMock.GenerateContentFunc = func(ctx context.Context, model string, contents []*genai.Content,
 			config *genai.GenerateContentConfig) (*genai.GenerateContentResponse, error) {
@@ -211,6 +224,28 @@ func TestGeminiChecker_Defaults(t *testing.T) {
 	assert.Equal(t, 8192, checker.params.MaxSymbolsRequest)
 	assert.Equal(t, 1, checker.params.RetryCount)
 	assert.Equal(t, defaultPrompt, checker.params.SystemPrompt)
+}
+
+func TestGeminiChecker_NegativeRequestLimit(t *testing.T) {
+	clientMock := &mocks.GeminiClientMock{
+		GenerateContentFunc: func(ctx context.Context, model string, contents []*genai.Content,
+			config *genai.GenerateContentConfig) (*genai.GenerateContentResponse, error) {
+			return &genai.GenerateContentResponse{
+				Candidates: []*genai.Candidate{{
+					Content: &genai.Content{Parts: []*genai.Part{{Text: `{"spam": true, "reason":"bad text", "confidence":100}`}}},
+				}},
+			}, nil
+		},
+	}
+
+	checker := newGeminiChecker(clientMock, GeminiConfig{MaxSymbolsRequest: -1})
+	assert.Equal(t, 8192, checker.params.MaxSymbolsRequest)
+
+	spam, details := checker.check(context.Background(), "some text", nil)
+	assert.True(t, spam)
+	require.NoError(t, details.Error)
+	require.Len(t, clientMock.GenerateContentCalls(), 1)
+	assert.Equal(t, "some text", clientMock.GenerateContentCalls()[0].Contents[0].Parts[0].Text)
 }
 
 func TestGeminiChecker_RequestTruncation(t *testing.T) {
