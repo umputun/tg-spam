@@ -343,6 +343,24 @@ func (s *Server) routes(router *routegroup.Bundle) *routegroup.Bundle {
 			staticFileMapping{urlPath: "spinner.svg", filesysPath: "assets/spinner.svg"},
 		)
 		webUI.HandleFiles("/", http.FS(staticFiles))
+
+		// long caching is limited to these files because their addresses change with the version
+		libFiles := newStaticFS(templateFS,
+			staticFileMapping{urlPath: "bootstrap-5.1.0.min.css", filesysPath: "assets/lib/bootstrap-5.1.0.min.css"},
+			staticFileMapping{urlPath: "bootstrap-5.1.0.bundle.min.js", filesysPath: "assets/lib/bootstrap-5.1.0.bundle.min.js"},
+			staticFileMapping{urlPath: "bootstrap-icons-1.11.3.css", filesysPath: "assets/lib/bootstrap-icons-1.11.3.css"},
+			staticFileMapping{urlPath: "fonts/bootstrap-icons.woff2", filesysPath: "assets/lib/fonts/bootstrap-icons.woff2"},
+			staticFileMapping{urlPath: "fonts/bootstrap-icons.woff", filesysPath: "assets/lib/fonts/bootstrap-icons.woff"},
+			staticFileMapping{urlPath: "htmx-2.0.10.min.js", filesysPath: "assets/lib/htmx-2.0.10.min.js"},
+		)
+		cacheForever := func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Cache-Control", "max-age=31536000, immutable")
+				next.ServeHTTP(w, r)
+			})
+		}
+		// uncompressed, a slow client can't receive these files within the server's WriteTimeout and gets them cut off
+		webUI.With(rest.Gzip(), cacheForever).HandleFiles("GET /lib/", http.FS(libFiles))
 	})
 
 	return router

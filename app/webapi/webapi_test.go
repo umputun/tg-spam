@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -1533,6 +1534,8 @@ func TestServer_StaticFiles(t *testing.T) {
 		path        string
 		contentType string
 		contains    string // for text files like CSS
+		cache       string
+		gzipped     bool
 	}{
 		{
 			name:        "styles.css",
@@ -1551,6 +1554,60 @@ func TestServer_StaticFiles(t *testing.T) {
 			contentType: "image/svg+xml",
 		},
 		{
+			name:        "bootstrap css",
+			path:        "/lib/bootstrap-5.1.0.min.css",
+			contentType: "text/css; charset=utf-8",
+			contains:    "Bootstrap v5.1.0",
+			cache:       "max-age=31536000, immutable",
+			gzipped:     true,
+		},
+		{
+			name:        "bootstrap js",
+			path:        "/lib/bootstrap-5.1.0.bundle.min.js",
+			contentType: "text/javascript; charset=utf-8",
+			contains:    "Bootstrap v5.1.0",
+			cache:       "max-age=31536000, immutable",
+			gzipped:     true,
+		},
+		{
+			name:        "bootstrap icons css",
+			path:        "/lib/bootstrap-icons-1.11.3.css",
+			contentType: "text/css; charset=utf-8",
+			contains:    `url("./fonts/bootstrap-icons.woff2?dd67030699838ea613ee6dbda90effa6")`,
+			cache:       "max-age=31536000, immutable",
+			gzipped:     true,
+		},
+		{
+			name:        "bootstrap icons woff2 font",
+			path:        "/lib/fonts/bootstrap-icons.woff2?dd67030699838ea613ee6dbda90effa6",
+			contentType: "font/woff2",
+			cache:       "max-age=31536000, immutable",
+		},
+		{
+			name:        "bootstrap icons woff font",
+			path:        "/lib/fonts/bootstrap-icons.woff?dd67030699838ea613ee6dbda90effa6",
+			contentType: "font/woff",
+			cache:       "max-age=31536000, immutable",
+		},
+		{
+			name:        "htmx",
+			path:        "/lib/htmx-2.0.10.min.js",
+			contentType: "text/javascript; charset=utf-8",
+			contains:    `version:"2.0.10"`,
+			cache:       "max-age=31536000, immutable",
+			gzipped:     true,
+		},
+		{
+			name:        "file in lib outside the allow-list",
+			path:        "/lib/htmx-LICENSE",
+			contentType: "",
+		},
+		{
+			name:        "lib directory listing",
+			path:        "/lib/",
+			contentType: "",
+		},
+		{
 			name:        "non-existent file",
 			path:        "/non-existent.txt",
 			contentType: "",
@@ -1561,11 +1618,13 @@ func TestServer_StaticFiles(t *testing.T) {
 			resp, err := http.Get(ts.URL + tt.path)
 			require.NoError(t, err)
 			defer resp.Body.Close()
+			assert.Equal(t, tt.cache, resp.Header.Get("Cache-Control"))
 			if tt.contentType == "" {
 				assert.Equal(t, http.StatusNotFound, resp.StatusCode, "should return 404 for non-existent files")
 				return
 			}
 			assert.Equal(t, http.StatusOK, resp.StatusCode, "should return OK")
+			assert.Equal(t, tt.gzipped, resp.Uncompressed, "http client reports a gzipped response it unpacked")
 			assert.Equal(t, tt.contentType, resp.Header.Get("Content-Type"), "should return correct content type")
 			if tt.contains != "" {
 				body, err := io.ReadAll(resp.Body)
@@ -1579,6 +1638,27 @@ func TestServer_StaticFiles(t *testing.T) {
 		require.NoError(t, err)
 		defer resp.Body.Close()
 		assert.Equal(t, http.StatusNotFound, resp.StatusCode, "should not allow access to other files")
+	})
+	t.Run("page head loads only files the server has", func(t *testing.T) {
+		resp, err := http.Get(ts.URL + "/")
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		assert.Empty(t, resp.Header.Get("Cache-Control"))
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		head, _, found := strings.Cut(string(body), "</head>")
+		require.True(t, found)
+
+		refs := regexp.MustCompile(`(?:src|href)="([^"]*)"`).FindAllStringSubmatch(head, -1)
+		require.Len(t, refs, 5)
+		for _, ref := range refs {
+			assert.NotContains(t, ref[1], "//", "must not point to another host")
+			fileResp, err := http.Get(ts.URL + "/" + strings.TrimPrefix(ref[1], "/"))
+			require.NoError(t, err)
+			fileResp.Body.Close()
+			assert.Equal(t, http.StatusOK, fileResp.StatusCode, ref[1])
+		}
 	})
 }
 func TestServer_getDynamicSamplesHandler(t *testing.T) {
