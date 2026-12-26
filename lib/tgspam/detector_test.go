@@ -3131,6 +3131,7 @@ func TestDetector_RemoveSpamSimilarity(t *testing.T) {
 // a changed sample left the detector different from one that loads the samples left in the storage
 func TestDetector_ChangedSamplesMatchReload(t *testing.T) {
 	const msg = "win free iphone today"
+	longMsg := strings.Repeat("free money ", 100_000)
 
 	tests := []struct {
 		name      string
@@ -3192,6 +3193,11 @@ func TestDetector_ChangedSamplesMatchReload(t *testing.T) {
 			name: "blank sample removed", spam: []string{"lottery prize", " "}, ham: []string{"hello world"},
 			change:  func(t *testing.T, d *Detector) { require.NoError(t, d.RemoveSpam(" ")) },
 			expSpam: []string{"lottery prize"}, expHam: []string{"hello world"},
+		},
+		{
+			name: "very long sample removed", spam: []string{"lottery prize", longMsg, msg}, ham: []string{"hello world"},
+			change:  func(t *testing.T, d *Detector) { require.NoError(t, d.RemoveSpam(longMsg)) },
+			expSpam: []string{"lottery prize", msg}, expHam: []string{"hello world"},
 		},
 		{
 			name: "removed sample removed again", spam: []string{"lottery prize", msg}, ham: []string{"hello world"},

@@ -1062,7 +1062,7 @@ func (d *Detector) buildDocs(msg string, sc spamClass) []document {
 		for token := range tokenizedSample {
 			tokens = append(tokens, token)
 		}
-		docs = append(docs, document{spamClass: sc, tokens: tokens})
+		docs = append(docs, newDocument(sc, tokens...))
 	}
 	return docs
 }
@@ -1084,6 +1084,9 @@ func (d *Detector) lines(readers ...io.Reader) iter.Seq[string] {
 	return func(yield func(string) bool) {
 		for _, reader := range readers {
 			scanner := bufio.NewScanner(reader)
+			// a line over the limit stops the scan and hides all lines after it. the web api accepts
+			// samples up to 1 MiB, far above the default limit of 64 KiB
+			scanner.Buffer(nil, 2*1024*1024)
 			for scanner.Scan() {
 				if line := scanner.Text(); line != "" && !yield(line) {
 					return
