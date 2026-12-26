@@ -35,6 +35,7 @@ func LinksCheck(limit int) MetaCheck {
 var linkRe = regexp.MustCompile(`https?://\S+`)
 
 // LinkOnlyCheck is a function that returns a MetaCheck function that checks if the req.Msg contains only links.
+// A link that replies to a message with words is not flagged.
 func LinkOnlyCheck() MetaCheck {
 	return func(req spamcheck.Request) spamcheck.Response {
 		if strings.TrimSpace(req.Msg) == "" {
@@ -44,7 +45,7 @@ func LinkOnlyCheck() MetaCheck {
 				Details: "empty message",
 			}
 		}
-		msgWithoutLinks := linkRe.ReplaceAllString(req.Msg, "")
+		msgWithoutLinks := linkRe.ReplaceAllString(req.TextWithReply(), "")
 		msgWithoutLinks = strings.TrimSpace(msgWithoutLinks)
 
 		if msgWithoutLinks == "" {
@@ -67,9 +68,8 @@ var mentionRe = regexp.MustCompile(`@[a-zA-Z0-9_]+`)
 // mentions (e.g. a lone number) are never flagged.
 //
 // Limitations: only literal "@name" mentions are stripped, so a text_mention (a display-name
-// mention with no "@") keeps its name in the residue and is not flagged. The check also evaluates
-// req.Msg as given, which upstream includes quoted/reply-to text, so a mention-only message posted
-// alongside quoted text will not be flagged.
+// mention with no "@") keeps its name in the residue and is not flagged. A mention-only
+// message with a quote, or one that replies to a message with words, is not flagged either.
 func MentionOnlyCheck() MetaCheck {
 	return func(req spamcheck.Request) spamcheck.Response {
 		if req.Meta.Mentions == 0 {
@@ -78,7 +78,7 @@ func MentionOnlyCheck() MetaCheck {
 		if strings.TrimSpace(req.Msg) == "" {
 			return spamcheck.Response{Name: "mention-only", Spam: false, Details: "empty message"}
 		}
-		residue := mentionRe.ReplaceAllString(req.Msg, "")
+		residue := mentionRe.ReplaceAllString(req.TextWithReply(), "")
 		for _, r := range residue {
 			if unicode.IsDigit(r) || unicode.IsSpace(r) || unicode.IsPunct(r) {
 				continue
@@ -93,15 +93,17 @@ func MentionOnlyCheck() MetaCheck {
 // ImagesCheck is a function that returns a MetaCheck function.
 // It checks if the message has images with insufficient text. When minTextLen > 0, images with text
 // shorter than minTextLen are flagged as spam. When minTextLen == 0, only images without any text are flagged.
+// The text of the message replied to counts, so a bare photo replying to a long enough message passes.
 func ImagesCheck(minTextLen int) MetaCheck {
 	return func(req spamcheck.Request) spamcheck.Response {
 		if req.Meta.Images == 0 {
 			return spamcheck.Response{Spam: false, Name: "images", Details: "text or no images"}
 		}
-		if req.Msg == "" {
+		text := req.TextWithReply()
+		if text == "" {
 			return spamcheck.Response{Name: "images", Spam: true, Details: "image without text"}
 		}
-		textLen := len([]rune(req.Msg))
+		textLen := len([]rune(text))
 		if minTextLen > 0 && textLen < minTextLen {
 			return spamcheck.Response{
 				Name:    "images",
@@ -116,15 +118,17 @@ func ImagesCheck(minTextLen int) MetaCheck {
 // VideosCheck is a function that returns a MetaCheck function.
 // It checks if the message has a video with insufficient text. When minTextLen > 0, videos with text
 // shorter than minTextLen are flagged as spam. When minTextLen == 0, only videos without any text are flagged.
+// The text of the message replied to counts, so a bare video replying to a long enough message passes.
 func VideosCheck(minTextLen int) MetaCheck {
 	return func(req spamcheck.Request) spamcheck.Response {
 		if !req.Meta.HasVideo {
 			return spamcheck.Response{Spam: false, Name: "videos", Details: "text or no video"}
 		}
-		if req.Msg == "" {
+		text := req.TextWithReply()
+		if text == "" {
 			return spamcheck.Response{Name: "videos", Spam: true, Details: "video without text"}
 		}
-		textLen := len([]rune(req.Msg))
+		textLen := len([]rune(text))
 		if minTextLen > 0 && textLen < minTextLen {
 			return spamcheck.Response{
 				Name:    "videos",
@@ -139,15 +143,17 @@ func VideosCheck(minTextLen int) MetaCheck {
 // AudioCheck is a function that returns a MetaCheck function.
 // It checks if the message has audio with insufficient text. When minTextLen > 0, audio with text
 // shorter than minTextLen is flagged as spam. When minTextLen == 0, only audio without any text is flagged.
+// The text of the message replied to counts, so a bare audio replying to a long enough message passes.
 func AudioCheck(minTextLen int) MetaCheck {
 	return func(req spamcheck.Request) spamcheck.Response {
 		if !req.Meta.HasAudio {
 			return spamcheck.Response{Spam: false, Name: "audio", Details: "text or no audio"}
 		}
-		if req.Msg == "" {
+		text := req.TextWithReply()
+		if text == "" {
 			return spamcheck.Response{Name: "audio", Spam: true, Details: "audio without text"}
 		}
-		textLen := len([]rune(req.Msg))
+		textLen := len([]rune(text))
 		if minTextLen > 0 && textLen < minTextLen {
 			return spamcheck.Response{
 				Name:    "audio",
@@ -164,9 +170,9 @@ func AudioCheck(minTextLen int) MetaCheck {
 // shorter than minTextLen are flagged as spam. When minTextLen == 0, only documents without any text are flagged.
 // A forwarded document is not special-cased: telegram delivers the original caption as the message text, so a
 // forwarded file goes through the same text-length gate as a directly posted one.
-// Unlike the sibling media checks it measures req.AuthoredText() rather than req.Msg: bot.OnMessage appends
-// quoted and reply-to context to Msg, and that text was written by someone else, so replying to a long enough
-// message would otherwise buy a caption-less file immunity.
+// Unlike the sibling media checks it measures req.AuthoredText(), without the quote and the message replied to:
+// that text was written by someone else, so replying to a long enough message would otherwise buy a
+// caption-less file immunity.
 func DocumentsCheck(minTextLen int) MetaCheck {
 	return func(req spamcheck.Request) spamcheck.Response {
 		if !req.Meta.HasDocument {
@@ -190,7 +196,7 @@ func DocumentsCheck(minTextLen int) MetaCheck {
 
 // ContactCheck is a function that returns a MetaCheck function.
 // It checks if the message has a shared contact and no text authored by the sender, i.e. it contains only
-// the contact. Quoted or reply-to text appended to the message does not count as authored text.
+// the contact. Quoted text appended to the message does not count as authored text.
 func ContactCheck() MetaCheck {
 	return func(req spamcheck.Request) spamcheck.Response {
 		if req.Meta.HasContact && req.AuthoredText() == "" {

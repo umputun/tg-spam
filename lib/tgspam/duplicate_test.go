@@ -703,6 +703,26 @@ func TestDuplicateDetector_NoAuthoredTextNotDuplicates(t *testing.T) {
 	}
 }
 
+func TestDuplicateDetector_SameReplyToDifferentMessages(t *testing.T) {
+	d := newDuplicateDetector(3, time.Hour)
+
+	for i, parent := range []string{"first", "second", "third", "first"} {
+		resp := d.check(spamcheck.Request{Msg: "thanks", ReplyText: parent, UserID: "123",
+			Meta: spamcheck.MetaData{MessageID: 1001 + i}})
+		assert.False(t, resp.Spam, "reply to %s", parent)
+	}
+
+	resp := d.check(spamcheck.Request{Msg: "thanks", ReplyText: "first", UserID: "123", Meta: spamcheck.MetaData{MessageID: 1005}})
+	assert.True(t, resp.Spam)
+	assert.Equal(t, []int{1001, 1004}, resp.ExtraDeleteIDs)
+
+	for i := range 3 {
+		resp := d.check(spamcheck.Request{ReplyText: "show us the photos", UserID: "123",
+			Meta: spamcheck.MetaData{MessageID: 2001 + i}})
+		assert.Equal(t, "empty message skipped", resp.Details, "item %d", i)
+	}
+}
+
 func TestDuplicateDetector_EditToNoAuthoredTextDropsOldEntry(t *testing.T) {
 	tests := []struct {
 		name                string

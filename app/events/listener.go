@@ -356,7 +356,7 @@ func (l *TelegramListener) Do(ctx context.Context) error {
 
 			// drop report commands sent in any other chat, testing chats included. the reports handler
 			// deletes and bans by message and user IDs in the monitored group, and those IDs belong to the
-			// chat the report came from; the spam check would judge the reported text as the reporter's
+			// chat the report came from; the spam check would judge a quote of the reported text as the reporter's
 			if update.Message.ReplyToMessage != nil && !fromSuper && update.Message.Chat.ID != l.chatID &&
 				l.isReportCommand(update.Message.Text) {
 				log.Printf("[DEBUG] ignoring report command %q from chat %d, not the monitored group",
