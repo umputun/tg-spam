@@ -2,7 +2,6 @@ package tgspam
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -81,10 +80,10 @@ func newOpenAIChecker(client openAIClient, params OpenAIConfig) *openAIChecker {
 	if params.MaxTokensResponse == 0 {
 		params.MaxTokensResponse = 1024
 	}
-	if params.MaxTokensRequest == 0 {
+	if params.MaxTokensRequest <= 0 {
 		params.MaxTokensRequest = 1024
 	}
-	if params.MaxSymbolsRequest == 0 {
+	if params.MaxSymbolsRequest <= 0 {
 		params.MaxSymbolsRequest = 8192
 	}
 	if params.Model == "" {
@@ -225,11 +224,7 @@ func (o *openAIChecker) sendRequest(ctx context.Context, msg string) (response l
 	content := resp.Choices[0].Message.Content
 	content = stripThoughtTags(content)
 
-	if err := json.Unmarshal([]byte(content), &response); err != nil {
-		return llmResponse{}, fmt.Errorf("can't unmarshal response: %s - %w", content, err)
-	}
-
-	return response, nil
+	return parseLLMResponse(content)
 }
 
 var thoughtRegex = regexp.MustCompile(`<thought>(?s).*?</thought>`)

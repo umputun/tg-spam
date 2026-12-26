@@ -2,7 +2,6 @@ package tgspam
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -43,7 +42,7 @@ func newGeminiChecker(client geminiClient, params GeminiConfig) *geminiChecker {
 	if params.MaxOutputTokens == 0 {
 		params.MaxOutputTokens = 1024
 	}
-	if params.MaxSymbolsRequest == 0 {
+	if params.MaxSymbolsRequest <= 0 {
 		params.MaxSymbolsRequest = 8192
 	}
 	if params.Model == "" {
@@ -123,9 +122,5 @@ func (g *geminiChecker) sendRequest(ctx context.Context, msg string) (response l
 	content := resp.Text()
 	content = stripThoughtTags(content)
 
-	if err := json.Unmarshal([]byte(content), &response); err != nil {
-		return llmResponse{}, fmt.Errorf("can't unmarshal response: %s - %w", content, err)
-	}
-
-	return response, nil
+	return parseLLMResponse(content)
 }

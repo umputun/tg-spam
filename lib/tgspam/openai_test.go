@@ -100,6 +100,19 @@ func TestOpenAIChecker_Check(t *testing.T) {
 			details.Error.Error())
 	})
 
+	t.Run("missing verdict", func(t *testing.T) {
+		clientMock.CreateChatCompletionFunc = func(
+			contextMoqParam context.Context, chatCompletionRequest openai.ChatCompletionRequest) (openai.ChatCompletionResponse, error) {
+			return openai.ChatCompletionResponse{
+				Choices: []openai.ChatCompletionChoice{{Message: openai.ChatCompletionMessage{Content: `{}`}}},
+			}, nil
+		}
+		spam, details := checker.check(context.Background(), "some text", nil)
+		assert.False(t, spam)
+		assert.Equal(t, "OpenAI error: no spam verdict in response: {}", details.Details)
+		assert.EqualError(t, details.Error, "no spam verdict in response: {}")
+	})
+
 	t.Run("no choices", func(t *testing.T) {
 		clientMock.CreateChatCompletionFunc = func(
 			contextMoqParam context.Context, chatCompletionRequest openai.ChatCompletionRequest) (openai.ChatCompletionResponse, error) {
@@ -111,6 +124,28 @@ func TestOpenAIChecker_Check(t *testing.T) {
 		assert.Equal(t, "openai", details.Name)
 		assert.Equal(t, "OpenAI error: no choices in response", details.Details)
 	})
+}
+
+func TestOpenAIChecker_NegativeRequestLimits(t *testing.T) {
+	clientMock := &mocks.OpenAIClientMock{
+		CreateChatCompletionFunc: func(context.Context, openai.ChatCompletionRequest) (openai.ChatCompletionResponse, error) {
+			return openai.ChatCompletionResponse{
+				Choices: []openai.ChatCompletionChoice{{
+					Message: openai.ChatCompletionMessage{Content: `{"spam": true, "reason":"bad text", "confidence":100}`},
+				}},
+			}, nil
+		},
+	}
+
+	checker := newOpenAIChecker(clientMock, OpenAIConfig{MaxTokensRequest: -1, MaxSymbolsRequest: -1})
+	assert.Equal(t, 1024, checker.params.MaxTokensRequest)
+	assert.Equal(t, 8192, checker.params.MaxSymbolsRequest)
+
+	spam, details := checker.check(context.Background(), "some text", nil)
+	assert.True(t, spam)
+	require.NoError(t, details.Error)
+	require.Len(t, clientMock.CreateChatCompletionCalls(), 1)
+	assert.Equal(t, "some text", clientMock.CreateChatCompletionCalls()[0].ChatCompletionRequest.Messages[1].Content)
 }
 
 func TestOpenAIChecker_CheckWithHistory(t *testing.T) {
