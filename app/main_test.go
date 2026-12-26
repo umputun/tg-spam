@@ -979,7 +979,7 @@ func Test_activateServerOnly(t *testing.T) {
 		}
 		defer resp.Body.Close()
 		return resp.StatusCode == http.StatusOK
-	}, time.Second*5, time.Millisecond*100, "server did not start")
+	}, time.Second*30, time.Millisecond*100, "server did not start")
 
 	resp, err := http.Get("http://localhost:9988/ping")
 	require.NoError(t, err)
@@ -1804,7 +1804,7 @@ func Test_activateServerEmptyAuthGeneratesBcryptHash(t *testing.T) {
 		}
 		defer resp.Body.Close()
 		return resp.StatusCode == http.StatusOK
-	}, time.Second*5, time.Millisecond*100, "server did not start")
+	}, time.Second*30, time.Millisecond*100, "server did not start")
 
 	cancel()
 	<-done

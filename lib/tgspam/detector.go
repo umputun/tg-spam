@@ -10,7 +10,6 @@ import (
 	"io"
 	"iter"
 	"log"
-	"maps"
 	"math"
 	"net/http"
 	"slices"
@@ -49,7 +48,7 @@ type Detector struct {
 	metaChecks        []MetaCheck
 	luaChecks         []plugin.ResultCheck // separate field for Lua plugin checks
 	luaJoinChecks     []plugin.JoinCheck   // optional Lua check_join functions, run by CheckJoin
-	tokenizedSpam     []map[string]int
+	samples           map[spamClass][]sample
 	approvedUsers     map[string]approved.UserInfo
 	stopWords         []string
 	excludedTokens    map[string]struct{}
@@ -168,9 +167,14 @@ type Config struct {
 	HistorySize int // history of recent messages to keep in memory
 }
 
+type sample struct {
+	text   string         // text as the storage has it, identifies the sample
+	tokens map[string]int // words with their counts for the similarity check, set for spam only
+}
+
 // SampleUpdater is an interface for updating spam/ham samples on the fly.
 type SampleUpdater interface {
-	Append(msg string) error        // append a message to the samples storage
+	Append(msg string) error        // append a message to the samples storage, replaces the same text of any class
 	Remove(msg string) error        // remove a message from the samples storage
 	Reader() (io.ReadCloser, error) // return a reader for the samples storage
 }
@@ -228,7 +232,7 @@ func NewDetector(p Config) *Detector {
 		Config:            p,
 		classifier:        newClassifier(),
 		approvedUsers:     make(map[string]approved.UserInfo),
-		tokenizedSpam:     []map[string]int{},
+		samples:           map[spamClass][]sample{},
 		metaChecks:        []MetaCheck{},
 		luaChecks:         []plugin.ResultCheck{},
 		hamHistory:        spamcheck.NewLastRequests(p.HistorySize),
@@ -375,7 +379,7 @@ func (d *Detector) Check(req spamcheck.Request) (spam bool, cr []spamcheck.Respo
 
 	// check for spam similarity if a similarity threshold is set and spam samples are loaded
 	// skip for short messages as similarity doesn't work well on short text
-	if !isShortMessage && d.SimilarityThreshold > 0 && len(d.tokenizedSpam) > 0 {
+	if !isShortMessage && d.SimilarityThreshold > 0 && len(d.samples[ClassSpam]) > 0 {
 		cr = append(cr, d.isSpamSimilarityHigh(cleanMsg))
 	}
 
@@ -597,7 +601,7 @@ func (d *Detector) Reset() {
 	d.lock.Lock()
 	defer d.lock.Unlock()
 
-	d.tokenizedSpam = []map[string]int{}
+	d.samples = map[spamClass][]sample{}
 	d.excludedTokens = map[string]struct{}{}
 	d.classifier.reset()
 	d.auLock.Lock()
@@ -925,7 +929,7 @@ func (d *Detector) LoadSamples(exclReader io.Reader, spamReaders, hamReaders []i
 	d.lock.Lock()
 	defer d.lock.Unlock()
 
-	d.tokenizedSpam = []map[string]int{}
+	d.samples = map[spamClass][]sample{}
 	d.excludedTokens = map[string]struct{}{}
 	d.classifier.reset()
 
@@ -935,31 +939,12 @@ func (d *Detector) LoadSamples(exclReader io.Reader, spamReaders, hamReaders []i
 	}
 	lr := LoadResult{ExcludedTokens: len(d.excludedTokens)}
 
-	// load spam samples and update the classifier with them
-	docs := make([]document, 0) //nolint:prealloc // iterator size unknown
-	for token := range d.readerIterator(spamReaders...) {
-		tokenizedSpam := d.tokenize(token)
-		d.tokenizedSpam = append(d.tokenizedSpam, tokenizedSpam) // add to list of samples
-		tokens := make([]string, 0, len(tokenizedSpam))
-		for token := range tokenizedSpam {
-			tokens = append(tokens, token)
-		}
-		docs = append(docs, newDocument(ClassSpam, tokens...))
-		lr.SpamSamples++
+	for line := range d.lines(spamReaders...) {
+		lr.SpamSamples += d.addSample(line, ClassSpam)
 	}
-
-	// load ham samples and update the classifier with them
-	for token := range d.readerIterator(hamReaders...) {
-		tokenizedSpam := d.tokenize(token)
-		tokens := make([]string, 0, len(tokenizedSpam))
-		for token := range tokenizedSpam {
-			tokens = append(tokens, token)
-		}
-		docs = append(docs, document{spamClass: ClassHam, tokens: tokens})
-		lr.HamSamples++
+	for line := range d.lines(hamReaders...) {
+		lr.HamSamples += d.addSample(line, ClassHam)
 	}
-
-	d.classifier.learn(docs...)
 	return lr, nil
 }
 
@@ -985,13 +970,14 @@ func (d *Detector) UpdateHam(msg string) error {
 	return d.updateSample(msg, d.hamSamplesUpd, ClassHam)
 }
 
-// RemoveSpam removes a message from the spam samples file, updates the classifier by unlearning
-// and drops the message from the similarity check
+// RemoveSpam removes a message from the spam samples file, the classifier and the similarity check,
+// with an updater set it fails if the exact text is not a known spam sample
 func (d *Detector) RemoveSpam(msg string) error {
 	return d.removeSample(msg, d.spamSamplesUpd, ClassSpam)
 }
 
-// RemoveHam removes a message from the ham samples file and updates the classifier by unlearning
+// RemoveHam removes a message from the ham samples file and updates the classifier by unlearning,
+// with an updater set it fails if the exact text is not a known ham sample
 func (d *Detector) RemoveHam(msg string) error {
 	return d.removeSample(msg, d.hamSamplesUpd, ClassHam)
 }
@@ -1011,20 +997,14 @@ func (d *Detector) updateSample(msg string, upd SampleUpdater, sc spamClass) err
 		return fmt.Errorf("can't update %s samples: %w", sc, err)
 	}
 
-	// load samples and update the classifier with them
-	docs := d.buildDocs(msg, sc)
-	d.classifier.learn(docs...)
-
-	// update tokenized spam samples for similarity check
-	if sc == ClassSpam {
-		tokenizedSpam := d.tokenize(msg)
-		d.tokenizedSpam = append(d.tokenizedSpam, tokenizedSpam)
+	// the storage keeps one record per text, so a known sample is replaced, whatever its class
+	if err := d.forgetSample(msg); err != nil {
+		return fmt.Errorf("can't replace %s samples: %w", sc, err)
 	}
-
+	d.addSample(msg, sc)
 	return nil
 }
 
-// removeSample removes a message from the spam samples file and updates the classifier by unlearning
 func (d *Detector) removeSample(msg string, upd SampleUpdater, sc spamClass) error {
 	d.lock.Lock()
 	defer d.lock.Unlock()
@@ -1033,26 +1013,42 @@ func (d *Detector) removeSample(msg string, upd SampleUpdater, sc spamClass) err
 		return nil
 	}
 
-	// first validate that we can unlearn this sample
-	docs := d.buildDocs(msg, sc)
-	if err := d.classifier.unlearn(docs...); err != nil {
-		return fmt.Errorf("can't unlearn %s samples: %w", sc, err)
+	// the storage removes by text alone, so without this check it could drop a sample of the other class
+	if !slices.ContainsFunc(d.samples[sc], func(s sample) bool { return s.text == msg }) {
+		return fmt.Errorf("can't unlearn %s samples: sample not found", sc)
 	}
-
-	// if unlearn succeeded, remove from storage
 	if err := upd.Remove(msg); err != nil {
-		// try to relearn since storage update failed
-		d.classifier.learn(docs...)
 		return fmt.Errorf("can't remove %s samples: %w", sc, err)
 	}
+	if err := d.forgetSample(msg); err != nil {
+		return fmt.Errorf("can't unlearn %s samples: %w", sc, err)
+	}
+	return nil
+}
 
-	// drop the sample from the similarity check too. all equal entries go: a text added
-	// several times is a single record in the storage
+// addSample learns a sample and returns the number of documents learned, 0 for a blank text
+func (d *Detector) addSample(text string, sc spamClass) int {
+	docs := d.buildDocs(text, sc)
+	d.classifier.learn(docs...)
+	s := sample{text: text}
 	if sc == ClassSpam {
-		tokenizedSpam := d.tokenize(msg)
-		d.tokenizedSpam = slices.DeleteFunc(d.tokenizedSpam, func(s map[string]int) bool {
-			return maps.Equal(s, tokenizedSpam)
-		})
+		s.tokens = d.tokenize(text)
+	}
+	d.samples[sc] = append(d.samples[sc], s)
+	return len(docs)
+}
+
+func (d *Detector) forgetSample(text string) error {
+	for sc, samples := range d.samples {
+		for _, s := range samples {
+			if s.text != text {
+				continue
+			}
+			if err := d.classifier.unlearn(d.buildDocs(s.text, sc)...); err != nil {
+				return err
+			}
+		}
+		d.samples[sc] = slices.DeleteFunc(samples, func(s sample) bool { return s.text == text })
 	}
 	return nil
 }
@@ -1066,7 +1062,7 @@ func (d *Detector) buildDocs(msg string, sc spamClass) []document {
 		for token := range tokenizedSample {
 			tokens = append(tokens, token)
 		}
-		docs = append(docs, document{spamClass: sc, tokens: tokens})
+		docs = append(docs, newDocument(sc, tokens...))
 	}
 	return docs
 }
@@ -1074,16 +1070,26 @@ func (d *Detector) buildDocs(msg string, sc spamClass) []document {
 // readerIterator parses readers and returns an iterator of data elements, each line is an element.
 func (d *Detector) readerIterator(readers ...io.Reader) iter.Seq[string] {
 	return func(yield func(string) bool) {
+		for line := range d.lines(readers...) {
+			cleanToken := strings.Trim(line, " \n\r\t")
+			if cleanToken != "" && !yield(cleanToken) {
+				return
+			}
+		}
+	}
+}
+
+// lines returns an iterator of non-empty lines as they are, with the spaces around the text
+func (d *Detector) lines(readers ...io.Reader) iter.Seq[string] {
+	return func(yield func(string) bool) {
 		for _, reader := range readers {
 			scanner := bufio.NewScanner(reader)
+			// a line over the limit stops the scan and hides all lines after it. the web api accepts
+			// samples up to 1 MiB, far above the default limit of 64 KiB
+			scanner.Buffer(nil, 2*1024*1024)
 			for scanner.Scan() {
-				line := scanner.Text()
-				// each line with a single element
-				cleanToken := strings.Trim(line, " \n\r\t")
-				if cleanToken != "" {
-					if !yield(cleanToken) {
-						return
-					}
+				if line := scanner.Text(); line != "" && !yield(line) {
+					return
 				}
 			}
 
@@ -1126,8 +1132,8 @@ func (d *Detector) isSpamSimilarityHigh(msg string) spamcheck.Response {
 	// check for spam similarity
 	tokenizedMessage := d.tokenize(msg)
 	maxSimilarity := 0.0
-	for _, spam := range d.tokenizedSpam {
-		similarity := d.cosineSimilarity(tokenizedMessage, spam)
+	for _, spam := range d.samples[ClassSpam] {
+		similarity := d.cosineSimilarity(tokenizedMessage, spam.tokens)
 		if similarity > maxSimilarity {
 			maxSimilarity = similarity
 		}

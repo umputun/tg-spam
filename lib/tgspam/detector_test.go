@@ -1426,10 +1426,10 @@ func TestDetector_CheckSimilarity(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, LoadResult{ExcludedTokens: 1, SpamSamples: 2}, lr)
 	d.classifier.reset() // we don't need a classifier for this test
-	assert.Len(t, d.tokenizedSpam, 2)
-	t.Logf("%+v", d.tokenizedSpam)
-	assert.Equal(t, map[string]int{"win": 1, "free": 1, "iphone": 1}, d.tokenizedSpam[0])
-	assert.Equal(t, map[string]int{"lottery": 1, "prize": 1}, d.tokenizedSpam[1])
+	assert.Len(t, d.samples[ClassSpam], 2)
+	t.Logf("%+v", d.samples[ClassSpam])
+	assert.Equal(t, map[string]int{"win": 1, "free": 1, "iphone": 1}, d.samples[ClassSpam][0].tokens)
+	assert.Equal(t, map[string]int{"lottery": 1, "prize": 1}, d.samples[ClassSpam][1].tokens)
 
 	tests := []struct {
 		name      string
@@ -1463,7 +1463,6 @@ func TestDetector_CheckClassifier(t *testing.T) {
 	lr, err := d.LoadSamples(strings.NewReader("xyz"), []io.Reader{spamSamples}, []io.Reader{hamsSamples})
 	require.NoError(t, err)
 	assert.Equal(t, LoadResult{ExcludedTokens: 1, SpamSamples: 2, HamSamples: 3}, lr)
-	d.tokenizedSpam = nil // we don't need tokenizedSpam samples for this test
 	assert.Equal(t, 5, d.classifier.nAllDocument)
 	exp := map[string]map[spamClass]int{"win": {"spam": 1}, "free": {"spam": 1}, "iphone": {"spam": 1}, "lottery": {"spam": 1},
 		"prize": {"spam": 1}, "hello": {"ham": 1}, "world": {"ham": 1}, "how": {"ham": 1}, "are": {"ham": 1}, "you": {"ham": 1},
@@ -1511,7 +1510,6 @@ func TestDetector_CheckClassifierNoHam(t *testing.T) {
 	lr, err := d.LoadSamples(strings.NewReader("xyz"), []io.Reader{spamSamples}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, LoadResult{ExcludedTokens: 1, SpamSamples: 2, HamSamples: 0}, lr)
-	d.tokenizedSpam = nil // we don't need tokenizedSpam samples for this test
 	assert.Equal(t, 2, d.classifier.nAllDocument)
 	assert.Equal(t, 2, d.classifier.nDocumentByClass["spam"])
 	assert.Equal(t, 0, d.classifier.nDocumentByClass["ham"])
@@ -2405,7 +2403,6 @@ func TestDetector_UpdateSpam(t *testing.T) {
 	lr, err := d.LoadSamples(strings.NewReader("xyz"), []io.Reader{spamSamples}, []io.Reader{hamsSamples})
 	require.NoError(t, err)
 	assert.Equal(t, LoadResult{ExcludedTokens: 1, SpamSamples: 2, HamSamples: 3}, lr)
-	d.tokenizedSpam = nil // we don't need tokenizedSpam samples for this test
 	assert.Equal(t, 5, d.classifier.nAllDocument)
 	exp := map[string]map[spamClass]int{"win": {"spam": 1}, "free": {"spam": 1}, "iphone": {"spam": 1}, "lottery": {"spam": 1},
 		"prize": {"spam": 1}, "hello": {"ham": 1}, "world": {"ham": 1}, "how": {"ham": 1}, "are": {"ham": 1}, "you": {"ham": 1},
@@ -2452,7 +2449,6 @@ func TestDetector_UpdateHam(t *testing.T) {
 	lr, err := d.LoadSamples(strings.NewReader("xyz"), []io.Reader{spamSamples}, []io.Reader{hamsSamples})
 	require.NoError(t, err)
 	assert.Equal(t, LoadResult{ExcludedTokens: 1, SpamSamples: 2, HamSamples: 3}, lr)
-	d.tokenizedSpam = nil // we don't need tokenizedSpam samples for this test
 	assert.Equal(t, 5, d.classifier.nAllDocument)
 	exp := map[string]map[spamClass]int{"win": {"spam": 1}, "free": {"spam": 1}, "iphone": {"spam": 1}, "lottery": {"spam": 1},
 		"prize": {"spam": 1}, "hello": {"ham": 1}, "world": {"ham": 1}, "how": {"ham": 1}, "are": {"ham": 1}, "you": {"ham": 1},
@@ -2496,13 +2492,13 @@ func TestDetector_Reset(t *testing.T) {
 	assert.Equal(t, LoadResult{StopWords: 2}, sr)
 
 	assert.Equal(t, 5, d.classifier.nAllDocument)
-	assert.Len(t, d.tokenizedSpam, 2)
+	assert.Len(t, d.samples[ClassSpam], 2)
 	assert.Len(t, d.excludedTokens, 1)
 	assert.Len(t, d.stopWords, 2)
 
 	d.Reset()
 	assert.Equal(t, 0, d.classifier.nAllDocument)
-	assert.Empty(t, d.tokenizedSpam)
+	assert.Empty(t, d.samples[ClassSpam])
 	assert.Empty(t, d.excludedTokens)
 	assert.Empty(t, d.stopWords)
 }
@@ -2749,9 +2745,9 @@ func TestDetector_LoadSamples(t *testing.T) {
 		assert.Contains(t, d.excludedTokens, "xyz")
 
 		// verify tokenized spam samples
-		assert.Len(t, d.tokenizedSpam, 2)
-		assert.Contains(t, d.tokenizedSpam[0], "win")
-		assert.Contains(t, d.tokenizedSpam[1], "lottery")
+		assert.Len(t, d.samples[ClassSpam], 2)
+		assert.Contains(t, d.samples[ClassSpam][0].tokens, "win")
+		assert.Contains(t, d.samples[ClassSpam][1].tokens, "lottery")
 
 		// verify classifier learning
 		assert.Equal(t, 5, d.classifier.nAllDocument)
@@ -3128,6 +3124,124 @@ func TestDetector_RemoveSpamSimilarity(t *testing.T) {
 
 			spam, cr = d.Check(spamcheck.Request{Msg: "lottery prize"})
 			assert.True(t, spam, "other samples should stay, %+v", cr)
+		})
+	}
+}
+
+// a changed sample left the detector different from one that loads the samples left in the storage
+func TestDetector_ChangedSamplesMatchReload(t *testing.T) {
+	const msg = "win free iphone today"
+	longMsg := strings.Repeat("free money ", 100_000)
+
+	tests := []struct {
+		name      string
+		spam, ham []string
+		change    func(t *testing.T, d *Detector)
+		expSpam   []string
+		expHam    []string
+	}{
+		{
+			name: "spam removed", spam: []string{"lottery prize", msg}, ham: []string{"hello world"},
+			change:  func(t *testing.T, d *Detector) { require.NoError(t, d.RemoveSpam(msg)) },
+			expSpam: []string{"lottery prize"}, expHam: []string{"hello world"},
+		},
+		{
+			name: "ham removed", spam: []string{"lottery prize"}, ham: []string{"hello world", msg},
+			change:  func(t *testing.T, d *Detector) { require.NoError(t, d.RemoveHam(msg)) },
+			expSpam: []string{"lottery prize"}, expHam: []string{"hello world"},
+		},
+		{
+			name: "spam added twice", spam: []string{"lottery prize"}, ham: []string{"hello world"},
+			change: func(t *testing.T, d *Detector) {
+				require.NoError(t, d.UpdateSpam(msg))
+				require.NoError(t, d.UpdateSpam(msg))
+			},
+			expSpam: []string{"lottery prize", msg}, expHam: []string{"hello world"},
+		},
+		{
+			name: "spam added twice and removed", spam: []string{"lottery prize"}, ham: []string{"hello world"},
+			change: func(t *testing.T, d *Detector) {
+				require.NoError(t, d.UpdateSpam(msg))
+				require.NoError(t, d.UpdateSpam(msg))
+				require.NoError(t, d.RemoveSpam(msg))
+			},
+			expSpam: []string{"lottery prize"}, expHam: []string{"hello world"},
+		},
+		{
+			name: "spam became ham", spam: []string{"lottery prize", msg}, ham: []string{"hello world"},
+			change:  func(t *testing.T, d *Detector) { require.NoError(t, d.UpdateHam(msg)) },
+			expSpam: []string{"lottery prize"}, expHam: []string{"hello world", msg},
+		},
+		{
+			name: "ham became spam", spam: []string{"lottery prize"}, ham: []string{"hello world", msg},
+			change:  func(t *testing.T, d *Detector) { require.NoError(t, d.UpdateSpam(msg)) },
+			expSpam: []string{"lottery prize", msg}, expHam: []string{"hello world"},
+		},
+		{
+			name: "one of two samples with the same words removed", ham: []string{"hello world"},
+			spam:    []string{"lottery prize", "Win free iphone today!", "today win FREE iphone"},
+			change:  func(t *testing.T, d *Detector) { require.NoError(t, d.RemoveSpam("today win FREE iphone")) },
+			expSpam: []string{"lottery prize", "Win free iphone today!"}, expHam: []string{"hello world"},
+		},
+		{
+			name: "one of two samples with different spaces around removed", ham: []string{"hello world"},
+			spam:    []string{"lottery prize", msg, msg + " "},
+			change:  func(t *testing.T, d *Detector) { require.NoError(t, d.RemoveSpam(msg+" ")) },
+			expSpam: []string{"lottery prize", msg}, expHam: []string{"hello world"},
+		},
+		{
+			name: "blank sample removed", spam: []string{"lottery prize", " "}, ham: []string{"hello world"},
+			change:  func(t *testing.T, d *Detector) { require.NoError(t, d.RemoveSpam(" ")) },
+			expSpam: []string{"lottery prize"}, expHam: []string{"hello world"},
+		},
+		{
+			name: "very long sample removed", spam: []string{"lottery prize", longMsg, msg}, ham: []string{"hello world"},
+			change:  func(t *testing.T, d *Detector) { require.NoError(t, d.RemoveSpam(longMsg)) },
+			expSpam: []string{"lottery prize", msg}, expHam: []string{"hello world"},
+		},
+		{
+			name: "removed sample removed again", spam: []string{"lottery prize", msg}, ham: []string{"hello world"},
+			change: func(t *testing.T, d *Detector) {
+				require.NoError(t, d.RemoveSpam(msg))
+				require.Error(t, d.RemoveSpam(msg))
+			},
+			expSpam: []string{"lottery prize"}, expHam: []string{"hello world"},
+		},
+		{
+			name: "ham sample removed as spam", spam: []string{"lottery prize", "free iphone", "win today"},
+			ham:     []string{"hello world", msg},
+			change:  func(t *testing.T, d *Detector) { require.Error(t, d.RemoveSpam(msg)) },
+			expSpam: []string{"lottery prize", "free iphone", "win today"}, expHam: []string{"hello world", msg},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			load := func(spam, ham []string) *Detector {
+				upd := &mocks.SampleUpdaterMock{
+					AppendFunc: func(string) error { return nil },
+					RemoveFunc: func(string) error { return nil },
+				}
+				d := NewDetector(Config{MaxAllowedEmoji: -1, SimilarityThreshold: 0.5, MinSpamProbability: 50})
+				d.WithSpamUpdater(upd)
+				d.WithHamUpdater(upd)
+				_, err := d.LoadSamples(strings.NewReader(""), []io.Reader{strings.NewReader(strings.Join(spam, "\n"))},
+					[]io.Reader{strings.NewReader("good morning everyone\n"), strings.NewReader(strings.Join(ham, "\n"))})
+				require.NoError(t, err)
+				return d
+			}
+
+			changed, reloaded := load(tt.spam, tt.ham), load(tt.expSpam, tt.expHam)
+			tt.change(t, changed)
+			assert.ElementsMatch(t, reloaded.samples[ClassSpam], changed.samples[ClassSpam])
+			assert.ElementsMatch(t, reloaded.samples[ClassHam], changed.samples[ClassHam])
+			assert.Equal(t, reloaded.classifier, changed.classifier)
+			for _, text := range []string{msg, "Win free iphone today!", "lottery prize", "hello world"} {
+				expSpam, expResp := reloaded.Check(spamcheck.Request{Msg: text})
+				spam, resp := changed.Check(spamcheck.Request{Msg: text})
+				assert.Equal(t, expSpam, spam, text)
+				assert.Equal(t, expResp, resp, text)
+			}
 		})
 	}
 }
