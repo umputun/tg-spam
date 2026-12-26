@@ -3,6 +3,7 @@ package playwright
 import (
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"reflect"
 	"regexp"
 	"strconv"
@@ -21,12 +22,19 @@ var (
 )
 
 type connection struct {
-	transport    transport
-	apiZone      sync.Map
-	objects      *safe.SyncMap[string, *channelOwner]
+	transport transport
+	// apiZone is keyed by goroutine id so concurrent API calls cannot consume
+	// each other's stack/internal metadata. A zone is removed as soon as its
+	// first protocol message is built, matching upstream's exit from the API zone
+	// before waiting for the server or dispatching re-entrant events.
+	apiZone sync.Map // map[uint64]parsedStackTrace
+	objects *safe.SyncMap[string, *channelOwner]
+	// callIDPrefix makes call ids unique across connections, since they
+	// double as call ids in traces.
+	callIDPrefix string
 	lastID       atomic.Uint32
 	rootObject   *rootChannelOwner
-	callbacks    *safe.SyncMap[uint32, *protocolCallback]
+	callbacks    *safe.SyncMap[string, *protocolCallback]
 	afterClose   func()
 	onClose      func() error
 	isRemote     bool
@@ -114,8 +122,8 @@ func (c *connection) Dispatch(msg *message) {
 		return
 	}
 	method := msg.Method
-	if msg.ID != 0 {
-		cb, ok := c.callbacks.LoadAndDelete(uint32(msg.ID))
+	if msg.ID != "" {
+		cb, ok := c.callbacks.LoadAndDelete(msg.ID)
 		if !ok {
 			// No pending callback for this id (duplicate or unknown reply).
 			// Upstream throws "Cannot find command to respond"; dereferencing
@@ -215,10 +223,15 @@ func (c *connection) createRemoteObject(parent *channelOwner, objectType string,
 }
 
 func (c *connection) WrapAPICall(cb func() (any, error), isInternal bool) (any, error) {
-	if _, ok := c.apiZone.Load("apiZone"); ok {
+	zoneKey := currentGoroutineID()
+	if _, ok := c.apiZone.Load(zoneKey); ok {
 		return cb()
 	}
-	c.apiZone.Store("apiZone", serializeCallStack(isInternal))
+	c.apiZone.Store(zoneKey, serializeCallStack(isInternal))
+	// innerSend can return before sendMessageToServer (for example, when a route
+	// handler left a pending error). Do not let that stale zone classify the next
+	// call made by the same goroutine.
+	defer c.apiZone.Delete(zoneKey)
 	return cb()
 }
 
@@ -240,18 +253,19 @@ func (c *connection) replaceGuidsWithChannels(payload any) (any, error) {
 	}
 	if v.Kind() == reflect.Map {
 		mapV := payload.(map[string]any)
-		// Check if this map represents an object reference (has "guid" field)
+		// A map whose "guid" names a bound object is a reference to that object.
+		// Any other "guid" key is plain data and the map is walked like every
+		// other map: raw CDP payloads relayed through CDPSession "event" carry
+		// Chrome's own guid fields (Page.downloadWillBegin, Page.downloadProgress),
+		// and the reference client passes such maps through untouched. Treating
+		// them as broken references tore down the whole connection on the first
+		// download seen by any CDP session.
 		if guid, hasGUID := mapV["guid"]; hasGUID {
-			guidStr, ok := guid.(string)
-			if !ok {
-				return nil, fmt.Errorf("guid field is not a string: %T", guid)
+			if guidStr, ok := guid.(string); ok {
+				if channelOwner, ok := c.objects.Load(guidStr); ok {
+					return channelOwner.channel, nil
+				}
 			}
-			// Try to load the object from connection's objects map
-			if channelOwner, ok := c.objects.Load(guidStr); ok {
-				return channelOwner.channel, nil
-			}
-			// Object not found - this indicates a protocol error or message ordering issue
-			return nil, fmt.Errorf("object with guid %s was not bound in the connection", guidStr)
 		}
 		// Recursively process all values in the map
 		for key := range mapV {
@@ -266,7 +280,7 @@ func (c *connection) replaceGuidsWithChannels(payload any) (any, error) {
 	return payload, nil
 }
 
-func (c *connection) sendMessageToServer(object *channelOwner, method string, params any, noReply bool) (cb *protocolCallback) {
+func (c *connection) sendMessageToServer(object *channelOwner, method string, params any, noReply bool, timeout *float64) (cb *protocolCallback) {
 	cb = newProtocolCallback(c, noReply, c.abort)
 
 	if err := c.closedError.Get(); err != nil {
@@ -278,7 +292,7 @@ func (c *connection) sendMessageToServer(object *channelOwner, method string, pa
 		return
 	}
 
-	id := c.lastID.Add(1)
+	id := fmt.Sprintf("%s@%d", c.callIDPrefix, c.lastID.Add(1))
 	// The server never replies to noReply messages, so storing their callbacks
 	// would leak an entry per call for the connection's lifetime.
 	if !noReply {
@@ -288,7 +302,7 @@ func (c *connection) sendMessageToServer(object *channelOwner, method string, pa
 		metadata = make(map[string]any, 0)
 		stack    = make([]map[string]any, 0)
 	)
-	apiZone, ok := c.apiZone.LoadAndDelete("apiZone")
+	apiZone, ok := c.apiZone.LoadAndDelete(currentGoroutineID())
 	if ok {
 		for k, v := range apiZone.(parsedStackTrace).metadata {
 			metadata[k] = v
@@ -296,6 +310,11 @@ func (c *connection) sendMessageToServer(object *channelOwner, method string, pa
 		stack = append(stack, apiZone.(parsedStackTrace).frames...)
 	}
 	metadata["wallTime"] = time.Now().UnixMilli()
+	// Playwright 1.62+: call timeout is protocol metadata, not a method param.
+	// Preserve explicit zero; omit the field entirely when timeout is nil.
+	if timeout != nil {
+		metadata["timeout"] = *timeout
+	}
 	message := map[string]any{
 		"id":       id,
 		"guid":     object.guid,
@@ -308,6 +327,13 @@ func (c *connection) sendMessageToServer(object *channelOwner, method string, pa
 	}
 
 	if err := c.transport.Send(message); err != nil {
+		// Keep the callback registered until Send returns so an immediately
+		// dispatched response cannot be lost. If the send itself fails, however,
+		// no caller can consume a future response for this id, so remove it to
+		// avoid retaining one callback per failed send.
+		if !noReply {
+			c.callbacks.Delete(id)
+		}
 		cb.SetError(fmt.Errorf("could not send message: %w", err))
 		return
 	}
@@ -367,7 +393,8 @@ func serializeCallStack(isInternal bool) parsedStackTrace {
 		apiName = strings.ToUpper(apiName[:1]) + apiName[1:]
 	}
 	metadata["apiName"] = apiName
-	metadata["isInternal"] = isInternal
+	// The protocol carries the internal-call marker as metadata.internal.
+	metadata["internal"] = isInternal
 	return parsedStackTrace{
 		metadata: metadata,
 		frames:   callStack,
@@ -382,15 +409,27 @@ func serializeCallLocation(caller stack.Call) map[string]any {
 	}
 }
 
+// newCallIDPrefix returns four random lowercase letters, matching the call id
+// prefix of the upstream clients.
+func newCallIDPrefix() string {
+	const alphabet = "abcdefghijklmnopqrstuvwxyz"
+	prefix := make([]byte, 4)
+	for i := range prefix {
+		prefix[i] = alphabet[rand.IntN(len(alphabet))]
+	}
+	return string(prefix)
+}
+
 func newConnection(transport transport, localUtils ...*localUtilsImpl) *connection {
 	connection := &connection{
-		abort:       make(chan struct{}, 1),
-		callbacks:   safe.NewSyncMap[uint32, *protocolCallback](),
-		objects:     safe.NewSyncMap[string, *channelOwner](),
-		transport:   transport,
-		isRemote:    false,
-		err:         &safeValue[error]{},
-		closedError: &safeValue[error]{},
+		abort:        make(chan struct{}, 1),
+		callbacks:    safe.NewSyncMap[string, *protocolCallback](),
+		callIDPrefix: newCallIDPrefix(),
+		objects:      safe.NewSyncMap[string, *channelOwner](),
+		transport:    transport,
+		isRemote:     false,
+		err:          &safeValue[error]{},
+		closedError:  &safeValue[error]{},
 	}
 	if len(localUtils) > 0 {
 		connection.localUtils = localUtils[0]

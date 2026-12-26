@@ -121,6 +121,19 @@ var (
 	AriaRoleTreeitem                   = getAriaRole("treeitem")
 )
 
+func getSameSiteAttribute(in string) *SameSiteAttribute {
+	v := SameSiteAttribute(in)
+	return &v
+}
+
+type SameSiteAttribute string
+
+var (
+	SameSiteAttributeStrict *SameSiteAttribute = getSameSiteAttribute("Strict")
+	SameSiteAttributeLax                       = getSameSiteAttribute("Lax")
+	SameSiteAttributeNone                      = getSameSiteAttribute("None")
+)
+
 func getColorScheme(in string) *ColorScheme {
 	v := ColorScheme(in)
 	return &v
@@ -211,19 +224,6 @@ var (
 	ServiceWorkerPolicyBlock                      = getServiceWorkerPolicy("block")
 )
 
-func getSameSiteAttribute(in string) *SameSiteAttribute {
-	v := SameSiteAttribute(in)
-	return &v
-}
-
-type SameSiteAttribute string
-
-var (
-	SameSiteAttributeStrict *SameSiteAttribute = getSameSiteAttribute("Strict")
-	SameSiteAttributeLax                       = getSameSiteAttribute("Lax")
-	SameSiteAttributeNone                      = getSameSiteAttribute("None")
-)
-
 func getHarNotFound(in string) *HarNotFound {
 	v := HarNotFound(in)
 	return &v
@@ -259,6 +259,18 @@ var (
 	UnrouteBehaviorWait         *UnrouteBehavior = getUnrouteBehavior("wait")
 	UnrouteBehaviorIgnoreErrors                  = getUnrouteBehavior("ignoreErrors")
 	UnrouteBehaviorDefault                       = getUnrouteBehavior("default")
+)
+
+func getScrollMode(in string) *ScrollMode {
+	v := ScrollMode(in)
+	return &v
+}
+
+type ScrollMode string
+
+var (
+	ScrollModeAuto *ScrollMode = getScrollMode("auto")
+	ScrollModeNone             = getScrollMode("none")
 )
 
 func getMouseButton(in string) *MouseButton {
@@ -335,6 +347,7 @@ type ScreenshotType string
 var (
 	ScreenshotTypePng  *ScreenshotType = getScreenshotType("png")
 	ScreenshotTypeJpeg                 = getScreenshotType("jpeg")
+	ScreenshotTypeWebp                 = getScreenshotType("webp")
 )
 
 func getWaitForSelectorState(in string) *WaitForSelectorState {
@@ -465,4 +478,16 @@ type HttpCredentialsSend string
 var (
 	HttpCredentialsSendUnauthorized *HttpCredentialsSend = getHttpCredentialsSend("unauthorized")
 	HttpCredentialsSendAlways                            = getHttpCredentialsSend("always")
+)
+
+func getOPFSEntryType(in string) *OPFSEntryType {
+	v := OPFSEntryType(in)
+	return &v
+}
+
+type OPFSEntryType string
+
+var (
+	OPFSEntryTypeFile      *OPFSEntryType = getOPFSEntryType("file")
+	OPFSEntryTypeDirectory                = getOPFSEntryType("directory")
 )

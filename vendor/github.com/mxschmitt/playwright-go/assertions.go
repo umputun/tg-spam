@@ -60,6 +60,9 @@ type frameExpectResult struct {
 	Received any      `json:"received,omitempty"`
 	TimedOut *bool    `json:"timedOut,omitempty"`
 	Log      []string `json:"log,omitempty"`
+	// ErrorMessage is the driver's explanation of why the assertion could not
+	// be evaluated, such as a locator matching elements in multiple frames.
+	ErrorMessage string `json:"errorMessage,omitempty"`
 }
 
 type assertionsBase struct {
@@ -91,6 +94,9 @@ func (b *assertionsBase) expect(
 		log := strings.Join(result.Log, "\n")
 		if log != "" {
 			log = "\nCall log:\n" + log
+		}
+		if result.ErrorMessage != "" {
+			log = "\nError: " + result.ErrorMessage + log
 		}
 		if expected != nil {
 			return fmt.Errorf("%s '%v'\nActual value: %v %s", message, expected, actual, log)
@@ -150,6 +156,19 @@ func toExpectedTextValues(
 		}
 	}
 	return out, nil
+}
+
+// isExpectedList reports whether the expected value is a list rather than a
+// single item. It mirrors upstream's `Array.isArray(expected)` branch: the
+// element types do not select the branch, they are validated per item by
+// toExpectedTextValues. This is what makes a mixed list such as
+// []any{"foo", regexp.MustCompile("bar")} work, matching the documented
+// "string or RegExp or a list of those" (upstream Array<string|RegExp>).
+func isExpectedList(expected any) bool {
+	if expected == nil {
+		return false
+	}
+	return reflect.ValueOf(expected).Kind() == reflect.Slice
 }
 
 func convertToInterfaceList(v any) []any {

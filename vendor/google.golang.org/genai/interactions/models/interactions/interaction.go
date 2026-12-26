@@ -460,6 +460,21 @@ func (e InteractionStatus) ToPointer() *InteractionStatus {
 	return &e
 }
 
+// InteractionStatusValues returns every known InteractionStatus value in schema order.
+func InteractionStatusValues() []InteractionStatus {
+	return []InteractionStatus{
+		InteractionStatusInProgress,
+		InteractionStatusRequiresAction,
+		InteractionStatusCompleted,
+		InteractionStatusFailed,
+		InteractionStatusCancelled,
+		InteractionStatusIncomplete,
+		InteractionStatusBudgetExceeded,
+		InteractionStatusQueued,
+		InteractionStatusRequiresContinuation,
+	}
+}
+
 // IsExact returns true if the value matches a known enum value, false otherwise.
 func (e *InteractionStatus) IsExact() bool {
 	if e != nil {
@@ -487,7 +502,8 @@ type Interaction struct {
 	ContinuationIds []string `json:"continuation_ids,omitzero"`
 	// Opaque token to resume a long decode. Output: set when status is
 	// REQUIRES_CONTINUATION and decoding can be resumed. Input: pass the latest
-	// token back unchanged in CreateInteraction to continue decoding.
+	// token back unchanged when creating the next interaction to continue
+	// decoding.
 	ContinuationToken *string `json:"continuation_token,omitzero"`
 	// Required. Output only. The time at which the response was created in ISO 8601 format
 	// (YYYY-MM-DDThh:mm:ssZ).
@@ -514,7 +530,7 @@ type Interaction struct {
 	// characters, underscores, and dashes. International characters are allowed.
 	// Label values are optional. Label keys must start with a letter.
 	Labels map[string]string `json:"labels,omitzero"`
-	// The model that will complete your prompt.\n\nSee [models](https://ai.google.dev/gemini-api/docs/models) for additional details.
+	// The model that will complete your prompt.\n\nSee [models](https://aistudio.google.com/docs/models) for additional details.
 	Model *Model `json:"model,omitzero"`
 	// An audio content block.
 	OutputAudio *AudioContent `json:"output_audio,omitzero"`

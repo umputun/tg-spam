@@ -183,7 +183,9 @@ func (ac *apiClient) createAPIURL(suffix, method string, httpOptions *HTTPOption
 		}
 		finalURL = u.JoinPath(httpOptions.APIVersion, path)
 	} else {
-		if !strings.Contains(path, fmt.Sprintf("/%s/", httpOptions.APIVersion)) {
+		if strings.Contains(path, apiVersionPlaceholder) {
+			path = resolveAPIVersionInPath(path, httpOptions.APIVersion)
+		} else if !strings.Contains(path, fmt.Sprintf("/%s/", httpOptions.APIVersion)) {
 			path = fmt.Sprintf("%s/%s", httpOptions.APIVersion, path)
 		}
 		finalURL = u.JoinPath(path)
@@ -191,6 +193,20 @@ func (ac *apiClient) createAPIURL(suffix, method string, httpOptions *HTTPOption
 
 	finalURL.RawQuery = query
 	return finalURL, nil
+}
+
+const apiVersionPlaceholder = "{api_version}"
+
+// resolveAPIVersionInPath substitutes "{api_version}" in a path template such
+// as "upload/{api_version}/files". When apiVersion is empty, the placeholder
+// segment is omitted without leaving a double slash (e.g. "upload/files").
+func resolveAPIVersionInPath(path, apiVersion string) string {
+	if apiVersion != "" {
+		return strings.ReplaceAll(path, apiVersionPlaceholder, apiVersion)
+	}
+	path = strings.ReplaceAll(path, apiVersionPlaceholder+"/", "")
+	path = strings.ReplaceAll(path, "/"+apiVersionPlaceholder, "")
+	return strings.ReplaceAll(path, apiVersionPlaceholder, "")
 }
 
 // patchHTTPOptions merges two HttpOptions objects, creating a new one.
@@ -444,6 +460,10 @@ func deserializeUnaryResponse(resp *http.Response) (map[string]any, error) {
 		if err != nil {
 			return nil, fmt.Errorf("deserializeUnaryResponse: error unmarshalling response: %w\n%s", err, respBody)
 		}
+	}
+	// A JSON null body unmarshals to a nil map.
+	if output == nil {
+		output = make(map[string]any)
 	}
 
 	httpResponse := map[string]any{

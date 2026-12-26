@@ -1,6 +1,6 @@
 # Stats - Golang Statistics Package
 
-[![][action-svg]][action-url] [![][codecov-svg]][codecov-url] [![][pkggodev-svg]][pkggodev-url] [![][license-svg]][license-url]
+[![][action-svg]][action-url] [![][coverage-svg]][coverage-url] [![][pkggodev-svg]][pkggodev-url] [![][license-svg]][license-url]
 
 A well tested and comprehensive Golang statistics library / package / module with no dependencies.
 
@@ -209,7 +209,7 @@ Pull request are always welcome no matter how big or small. I've included a [Mak
 2. Create new branch (`git checkout -b some-thing`)
 3. Make the desired changes
 4. Ensure tests pass (`go test -cover` or `make test`)
-5. Run lint and fix problems (`go vet .` or `make lint`)
+5. Run lint and fix problems (`go vet ./...` or `make lint`)
 6. Commit changes using a conventional commit message (`git commit -am 'fix: reject NaN percent in Percentile'`)
 7. Push branch (`git push origin some-thing`)
 8. Submit pull request
@@ -218,7 +218,7 @@ To make things as seamless as possible please also consider the following steps:
 
 - Update `examples/functions/main.go` with a simple example of the new feature
 - Update `README.md` documentation section with any new exported API
-- Keep 100% code coverage (you can check with `make coverage`)
+- Keep 100% code coverage. CI fails if any statement is uncovered, on amd64 or arm64 (you can check locally with `make coverage`)
 - Squash commits into single units of work with `git rebase -i new-feature`
 
 ### Commit messages and PR titles
@@ -231,9 +231,10 @@ feat: add Histogram with equal-width bins
 docs: correct Percentile method attribution
 ```
 
-- Use `feat` or `fix` for anything user-visible. Only those two types appear in `CHANGELOG.md`, which is generated from commit subjects at release time. Use `docs`, `test`, `refactor` or `chore` for everything else.
+- Use `feat`, `fix` or `perf` for anything user-visible, and `docs`, `test`, `refactor`, `chore` or `ci` for everything else. A scope is optional, as in `fix(ttest): ...`.
+- `CHANGELOG.md` is generated from commit subjects at release time. It lists `feat`, `fix`, `perf`, `ci` and `chore` commits, and leaves out `docs`, `test` and `refactor`.
 - Keep the subject under 72 characters and name the function or type it touches.
-- The PR title becomes the commit message on `master` when the PR is squash-merged, so it follows the same rules.
+- The PR title becomes the commit message on `master` when the PR is squash-merged, so it follows the same rules. CI checks its type and format.
 - Mark breaking changes with a `BREAKING CHANGE:` footer.
 
 ## Releasing
@@ -259,8 +260,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 [action-url]: https://github.com/montanaflynn/stats/actions
 [action-svg]: https://img.shields.io/github/actions/workflow/status/montanaflynn/stats/go.yml
 
-[codecov-url]: https://app.codecov.io/gh/montanaflynn/stats
-[codecov-svg]: https://img.shields.io/codecov/c/github/montanaflynn/stats?token=wnw8dActnH
+[coverage-url]: https://montanaflynn.github.io/stats/
+[coverage-svg]: https://img.shields.io/endpoint?url=https%3A%2F%2Fmontanaflynn.github.io%2Fstats%2Fcoverage.json
 
 [pkggodev-url]: https://pkg.go.dev/github.com/montanaflynn/stats
 [pkggodev-svg]: https://gistcdn.githack.com/montanaflynn/b02f1d78d8c0de8435895d7e7cd0d473/raw/17f2a5a69f1323ecd42c00e0683655da96d9ecc8/badge.svg

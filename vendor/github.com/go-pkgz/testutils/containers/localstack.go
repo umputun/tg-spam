@@ -40,7 +40,7 @@ func NewLocalstackTestContainer(ctx context.Context, t *testing.T) *LocalstackTe
 // Returns error instead of using require.NoError, suitable for TestMain usage.
 func NewLocalstackTestContainerE(ctx context.Context) (*LocalstackTestContainer, error) {
 	req := testcontainers.ContainerRequest{
-		Image:        "localstack/localstack:3.0.0",
+		Image:        "localstack/localstack:4.14.0",
 		ExposedPorts: []string{"4566/tcp"},
 		Env: map[string]string{
 			"SERVICES":              "s3",

@@ -919,6 +919,8 @@ func makeDetector(settings *config.Settings) *tgspam.Detector {
 		client, err := genai.NewClient(context.Background(), &genai.ClientConfig{
 			APIKey:  settings.Gemini.Token,
 			Backend: genai.BackendGeminiAPI,
+			// aliases like gemini-flash-latest and some preview models are not available on v1, the library default
+			HTTPOptions: genai.HTTPOptions{APIVersion: "v1beta"},
 		})
 		if err != nil {
 			log.Fatalf("[ERROR] failed to create gemini client: %v", err)

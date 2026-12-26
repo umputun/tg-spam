@@ -74,6 +74,7 @@ func (r *Live) Connect(context context.Context, model string, config *LiveConnec
 
 	var u url.URL
 	var header http.Header = mergeHeaders(&httpOptions, nil)
+	appendSDKHeaders(header)
 	if r.apiClient.clientConfig.Backend == BackendVertexAI {
 		hasStandardAuth := r.apiClient.clientConfig.Project != "" && r.apiClient.clientConfig.Location != ""
 		if r.apiClient.clientConfig.Credentials != nil {
@@ -120,8 +121,15 @@ func (r *Live) Connect(context context.Context, model string, config *LiveConnec
 		}
 	}
 
-	conn, _, err := websocket.DefaultDialer.Dial(u.String(), header)
+	conn, resp, err := websocket.DefaultDialer.Dial(u.String(), header)
 	if err != nil {
+		if resp != nil {
+			// The server answered the handshake with an HTTP response instead of
+			// upgrading the connection. Wrap it as an APIError so that callers can
+			// read the status code with errors.As, while errors.Is still matches
+			// websocket.ErrBadHandshake.
+			return nil, fmt.Errorf("Connect to %s failed: %w: %w", u.String(), err, newAPIError(resp))
+		}
 		return nil, fmt.Errorf("Connect to %s failed: %w", u.String(), err)
 	}
 	s := &Session{
