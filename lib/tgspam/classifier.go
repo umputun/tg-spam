@@ -69,9 +69,7 @@ func (c *classifier) learn(docs ...document) {
 		}
 	}
 
-	for class, nDocument := range c.nDocumentByClass {
-		c.priorProbabilities[class] = math.Log(float64(nDocument) / float64(c.nAllDocument))
-	}
+	c.updatePriors()
 }
 
 // unlearn removes the learning results for given documents
@@ -115,13 +113,18 @@ func (c *classifier) unlearn(docs ...document) error {
 			delete(c.nDocumentByClass, doc.spamClass)
 			delete(c.nFrequencyByClass, doc.spamClass)
 			delete(c.priorProbabilities, doc.spamClass)
-		} else {
-			// update prior probability for the class
-			c.priorProbabilities[doc.spamClass] = math.Log(float64(c.nDocumentByClass[doc.spamClass]) / float64(c.nAllDocument))
 		}
 	}
 
+	c.updatePriors()
 	return nil
+}
+
+// updatePriors recalculates prior probabilities of all classes, each depends on the total number of documents
+func (c *classifier) updatePriors() {
+	for class, nDocument := range c.nDocumentByClass {
+		c.priorProbabilities[class] = math.Log(float64(nDocument) / float64(c.nAllDocument))
+	}
 }
 
 // reset resets all learning results
