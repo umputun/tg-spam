@@ -81,7 +81,7 @@ func (d *duplicateDetector) check(req spamcheck.Request) spamcheck.Response {
 		return spamcheck.Response{Name: "duplicate", Spam: false, Details: "empty message skipped"}
 	}
 
-	// the same short reply ("thanks") to different messages is not a repeat
+	// the same short reply ("thanks") to messages with different text is not a repeat
 	text := req.TextWithReply()
 	count, extraIDs, isEdit := d.trackMessage(userID, text, req.Meta.MessageID)
 

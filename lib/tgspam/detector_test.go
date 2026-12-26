@@ -4345,6 +4345,36 @@ func TestDetector_WithJevChecker(t *testing.T) {
 	})
 }
 
+func TestDetector_ClassifierIgnoresMessageWithoutWords(t *testing.T) {
+	// with more spam than ham samples a message without usable words was banned on the sample counts alone
+	d := NewDetector(Config{MaxAllowedEmoji: -1, MinMsgLen: 0, MinSpamProbability: 50, FirstMessageOnly: true})
+	_, err := d.LoadSamples(strings.NewReader(""), []io.Reader{strings.NewReader("casino\njackpot")},
+		[]io.Reader{strings.NewReader("family photos")})
+	require.NoError(t, err)
+
+	tests := []struct {
+		name string
+		req  spamcheck.Request
+		want spamcheck.Response
+	}{
+		{"photo replying to a message", spamcheck.Request{ReplyText: "family photos", Meta: spamcheck.MetaData{Images: 1}},
+			spamcheck.Response{Name: "classifier", Details: "no words to classify"}},
+		{"empty message", spamcheck.Request{}, spamcheck.Response{Name: "classifier", Details: "no words to classify"}},
+		{"only words too short to count", spamcheck.Request{Msg: "ok"},
+			spamcheck.Response{Name: "classifier", Details: "no words to classify"}},
+		{"spam word", spamcheck.Request{Msg: "casino"},
+			spamcheck.Response{Name: "classifier", Spam: true, Details: "probability of spam: 80.00%"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.req.CheckOnly = true
+			spam, cr := d.Check(tt.req)
+			assert.Equal(t, tt.want.Spam, spam)
+			assert.Equal(t, []spamcheck.Response{tt.want}, cr)
+		})
+	}
+}
+
 // pins the quoted-text ban: bot.OnMessage appends quoted text to Msg, so the gibberish
 // question must not judge a reply by text the sender did not write
 func TestDetector_JevGibberishSkippedForQuotedMessages(t *testing.T) {

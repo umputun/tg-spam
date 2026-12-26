@@ -1253,6 +1253,10 @@ func (d *Detector) isCasSpam(msgID string) spamcheck.Response {
 // isSpamClassified classify tokens from a document
 func (d *Detector) isSpamClassified(msg string) spamcheck.Response {
 	tm := d.tokenize(msg)
+	if len(tm) == 0 {
+		// with no tokens the classifier answers from the number of spam and ham samples alone
+		return spamcheck.Response{Name: "classifier", Spam: false, Details: "no words to classify"}
+	}
 	tokens := make([]string, 0, len(tm))
 	for token := range tm {
 		tokens = append(tokens, token)
