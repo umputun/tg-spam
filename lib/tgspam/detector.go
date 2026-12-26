@@ -10,8 +10,10 @@ import (
 	"io"
 	"iter"
 	"log"
+	"maps"
 	"math"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -983,7 +985,8 @@ func (d *Detector) UpdateHam(msg string) error {
 	return d.updateSample(msg, d.hamSamplesUpd, ClassHam)
 }
 
-// RemoveSpam removes a message from the spam samples file and updates the classifier by unlearning
+// RemoveSpam removes a message from the spam samples file, updates the classifier by unlearning
+// and drops the message from the similarity check
 func (d *Detector) RemoveSpam(msg string) error {
 	return d.removeSample(msg, d.spamSamplesUpd, ClassSpam)
 }
@@ -1041,6 +1044,15 @@ func (d *Detector) removeSample(msg string, upd SampleUpdater, sc spamClass) err
 		// try to relearn since storage update failed
 		d.classifier.learn(docs...)
 		return fmt.Errorf("can't remove %s samples: %w", sc, err)
+	}
+
+	// drop the sample from the similarity check too. all equal entries go: a text added
+	// several times is a single record in the storage
+	if sc == ClassSpam {
+		tokenizedSpam := d.tokenize(msg)
+		d.tokenizedSpam = slices.DeleteFunc(d.tokenizedSpam, func(s map[string]int) bool {
+			return maps.Equal(s, tokenizedSpam)
+		})
 	}
 	return nil
 }
