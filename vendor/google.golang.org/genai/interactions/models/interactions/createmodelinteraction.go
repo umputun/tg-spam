@@ -17,11 +17,143 @@
 package interactions
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 
 	"google.golang.org/genai/interactions/internal/utils"
 )
+
+type ModelInteractionCacheControlEnum string
+
+const (
+	ModelInteractionCacheControlEnumOff ModelInteractionCacheControlEnum = "off"
+)
+
+func (e ModelInteractionCacheControlEnum) ToPointer() *ModelInteractionCacheControlEnum {
+	return &e
+}
+
+// ModelInteractionCacheControlEnumValues returns every known ModelInteractionCacheControlEnum value in schema order.
+func ModelInteractionCacheControlEnumValues() []ModelInteractionCacheControlEnum {
+	return []ModelInteractionCacheControlEnum{
+		ModelInteractionCacheControlEnumOff,
+	}
+}
+func (e *ModelInteractionCacheControlEnum) UnmarshalJSON(data []byte) error {
+	var v string
+	if err := json.Unmarshal(data, &v); err != nil {
+		return err
+	}
+	switch v {
+	case "off":
+		*e = ModelInteractionCacheControlEnum(v)
+		return nil
+	default:
+		return fmt.Errorf("invalid value for ModelInteractionCacheControlEnum: %v", v)
+	}
+}
+
+type CreateModelInteractionCacheControlType string
+
+const (
+	CreateModelInteractionCacheControlTypeRequestCacheControl              CreateModelInteractionCacheControlType = "RequestCacheControl"
+	CreateModelInteractionCacheControlTypeModelInteractionCacheControlEnum CreateModelInteractionCacheControlType = "ModelInteractionCacheControlEnum"
+)
+
+// CreateModelInteractionCacheControl - Input only. Request-level prefix caching controls for this turn. When omitted, the
+// project or platform default applies. Not stored or inherited across
+// `previous_interaction_id` turns.
+type CreateModelInteractionCacheControl struct {
+	RequestCacheControl              *RequestCacheControl              `queryParam:"inline" union:"member"`
+	ModelInteractionCacheControlEnum *ModelInteractionCacheControlEnum `queryParam:"inline" union:"member"`
+
+	Type CreateModelInteractionCacheControlType
+}
+
+type CreateModelInteractionCacheControlMember interface {
+	RequestCacheControl | ModelInteractionCacheControlEnum
+}
+
+func NewCreateModelInteractionCacheControl[T CreateModelInteractionCacheControlMember](val T) CreateModelInteractionCacheControl {
+	switch v := any(val).(type) {
+	case RequestCacheControl:
+		return CreateModelInteractionCacheControl{
+			RequestCacheControl: &v,
+			Type:                CreateModelInteractionCacheControlTypeRequestCacheControl,
+		}
+	case ModelInteractionCacheControlEnum:
+		return CreateModelInteractionCacheControl{
+			ModelInteractionCacheControlEnum: &v,
+			Type:                             CreateModelInteractionCacheControlTypeModelInteractionCacheControlEnum,
+		}
+	}
+	panic(fmt.Sprintf("unreachable: %T is not a member of union CreateModelInteractionCacheControl", val))
+}
+
+func (u *CreateModelInteractionCacheControl) UnmarshalJSON(data []byte) (err error) {
+	previous := *u
+	*u = CreateModelInteractionCacheControl{}
+	defer func() {
+		if err != nil {
+			*u = previous
+		}
+	}()
+
+	var candidates []utils.UnionCandidate
+
+	// Collect all valid candidates
+	var requestCacheControl RequestCacheControl = RequestCacheControl{}
+	if err := utils.UnmarshalJSON(data, &requestCacheControl, "", true, nil); err == nil {
+		candidates = append(candidates, utils.UnionCandidate{
+			Type:  CreateModelInteractionCacheControlTypeRequestCacheControl,
+			Value: &requestCacheControl,
+		})
+	}
+
+	var modelInteractionCacheControlEnum ModelInteractionCacheControlEnum = ModelInteractionCacheControlEnum("")
+	if err := utils.UnmarshalJSON(data, &modelInteractionCacheControlEnum, "", true, nil); err == nil {
+		candidates = append(candidates, utils.UnionCandidate{
+			Type:  CreateModelInteractionCacheControlTypeModelInteractionCacheControlEnum,
+			Value: &modelInteractionCacheControlEnum,
+		})
+	}
+
+	if len(candidates) == 0 {
+		return fmt.Errorf("could not unmarshal `%s` into any supported union types for CreateModelInteractionCacheControl", string(data))
+	}
+
+	// Pick the best candidate using multi-stage filtering
+	best := utils.PickBestUnionCandidate(candidates, data)
+	if best == nil {
+		return fmt.Errorf("could not unmarshal `%s` into any supported union types for CreateModelInteractionCacheControl", string(data))
+	}
+
+	// Set the union type and value based on the best candidate
+	u.Type = best.Type.(CreateModelInteractionCacheControlType)
+	switch best.Type {
+	case CreateModelInteractionCacheControlTypeRequestCacheControl:
+		u.RequestCacheControl = best.Value.(*RequestCacheControl)
+		return nil
+	case CreateModelInteractionCacheControlTypeModelInteractionCacheControlEnum:
+		u.ModelInteractionCacheControlEnum = best.Value.(*ModelInteractionCacheControlEnum)
+		return nil
+	}
+
+	return fmt.Errorf("could not unmarshal `%s` into any supported union types for CreateModelInteractionCacheControl", string(data))
+}
+
+func (u CreateModelInteractionCacheControl) MarshalJSON() ([]byte, error) {
+	if u.RequestCacheControl != nil {
+		return utils.MarshalJSON(u.RequestCacheControl, "", true)
+	}
+
+	if u.ModelInteractionCacheControlEnum != nil {
+		return utils.MarshalJSON(u.ModelInteractionCacheControlEnum, "", true)
+	}
+
+	return nil, errors.New("could not marshal union type CreateModelInteractionCacheControl: all fields are null")
+}
 
 type CreateModelInteractionEnvironmentType string
 
@@ -228,13 +360,18 @@ func (u CreateModelInteractionResponseFormat) MarshalJSON() ([]byte, error) {
 type CreateModelInteraction struct {
 	// Input only. Whether to run the model interaction in the background.
 	Background *bool `json:"background,omitzero"`
+	// Input only. Request-level prefix caching controls for this turn. When omitted, the
+	// project or platform default applies. Not stored or inherited across
+	// `previous_interaction_id` turns.
+	CacheControl *CreateModelInteractionCacheControl `json:"cache_control,omitzero"`
 	// The name of the cached content used as context to serve the prediction. Note: only used in explicit caching, where users can have control over caching (e.g. what content to cache) and enjoy guaranteed cost savings. Format: cachedContents/{cachedContent}
 	//
 	// Deprecated: This will be removed in a future release, please migrate away from it as soon as possible.
 	CachedContent *string `json:"cached_content,omitzero"`
 	// Opaque token to resume a long decode. Output: set when status is
 	// REQUIRES_CONTINUATION and decoding can be resumed. Input: pass the latest
-	// token back unchanged in CreateInteraction to continue decoding.
+	// token back unchanged when creating the next interaction to continue
+	// decoding.
 	ContinuationToken *string `json:"continuation_token,omitzero"`
 	// The environment configuration for the interaction. Can be an object
 	// specifying remote environment sources or a string referencing an existing
@@ -251,7 +388,7 @@ type CreateModelInteraction struct {
 	// characters, underscores, and dashes. International characters are allowed.
 	// Label values are optional. Label keys must start with a letter.
 	Labels map[string]string `json:"labels,omitzero"`
-	// The model that will complete your prompt.\n\nSee [models](https://ai.google.dev/gemini-api/docs/models) for additional details.
+	// The model that will complete your prompt.\n\nSee [models](https://aistudio.google.com/docs/models) for additional details.
 	Model Model `json:"model"`
 	// The ID of the previous interaction, if any.
 	PreviousInteractionID *string `json:"previous_interaction_id,omitzero"`
@@ -297,6 +434,13 @@ func (c *CreateModelInteraction) GetBackground() *bool {
 		return nil
 	}
 	return c.Background
+}
+
+func (c *CreateModelInteraction) GetCacheControl() *CreateModelInteractionCacheControl {
+	if c == nil {
+		return nil
+	}
+	return c.CacheControl
 }
 
 func (c *CreateModelInteraction) GetCachedContent() *string {

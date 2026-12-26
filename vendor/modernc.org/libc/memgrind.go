@@ -24,12 +24,7 @@ import (
 	"modernc.org/memory"
 )
 
-const (
-	// allocaBump selects the alloca(3) bump region, see allocaChunk. Each
-	// alloca is malloc'd instead, so that the audit sees it.
-	allocaBump = false
-	memgrind   = true
-)
+const memgrind = true
 
 type memReportItem struct {
 	p, pc uintptr

@@ -48,6 +48,26 @@ func (e ImageConfigAspectRatio) ToPointer() *ImageConfigAspectRatio {
 	return &e
 }
 
+// ImageConfigAspectRatioValues returns every known ImageConfigAspectRatio value in schema order.
+func ImageConfigAspectRatioValues() []ImageConfigAspectRatio {
+	return []ImageConfigAspectRatio{
+		ImageConfigAspectRatioEleven,
+		ImageConfigAspectRatioTwentyThree,
+		ImageConfigAspectRatioThirtyTwo,
+		ImageConfigAspectRatioThirtyFour,
+		ImageConfigAspectRatioFortyThree,
+		ImageConfigAspectRatioFortyFive,
+		ImageConfigAspectRatioFiftyFour,
+		ImageConfigAspectRatioNineHundredAndSixteen,
+		ImageConfigAspectRatioOneHundredAndSixtyNine,
+		ImageConfigAspectRatioTwoHundredAndNineteen,
+		ImageConfigAspectRatioEighteen,
+		ImageConfigAspectRatioEightyOne,
+		ImageConfigAspectRatioFourteen,
+		ImageConfigAspectRatioFortyOne,
+	}
+}
+
 // IsExact returns true if the value matches a known enum value, false otherwise.
 func (e *ImageConfigAspectRatio) IsExact() bool {
 	if e != nil {
@@ -74,11 +94,118 @@ func (e ImageConfigImageSize) ToPointer() *ImageConfigImageSize {
 	return &e
 }
 
+// ImageConfigImageSizeValues returns every known ImageConfigImageSize value in schema order.
+func ImageConfigImageSizeValues() []ImageConfigImageSize {
+	return []ImageConfigImageSize{
+		ImageConfigImageSizeOneK,
+		ImageConfigImageSizeTwoK,
+		ImageConfigImageSizeFourK,
+		ImageConfigImageSizeFiveHundredAndTwelve,
+	}
+}
+
 // IsExact returns true if the value matches a known enum value, false otherwise.
 func (e *ImageConfigImageSize) IsExact() bool {
 	if e != nil {
 		switch *e {
 		case "1K", "2K", "4K", "512":
+			return true
+		}
+	}
+	return false
+}
+
+// PersonGeneration - Controls whether the model can generate images of people.
+type PersonGeneration string
+
+const (
+	PersonGenerationAllowAll   PersonGeneration = "allow_all"
+	PersonGenerationAllowAdult PersonGeneration = "allow_adult"
+	PersonGenerationAllowNone  PersonGeneration = "allow_none"
+)
+
+func (e PersonGeneration) ToPointer() *PersonGeneration {
+	return &e
+}
+
+// PersonGenerationValues returns every known PersonGeneration value in schema order.
+func PersonGenerationValues() []PersonGeneration {
+	return []PersonGeneration{
+		PersonGenerationAllowAll,
+		PersonGenerationAllowAdult,
+		PersonGenerationAllowNone,
+	}
+}
+
+// IsExact returns true if the value matches a known enum value, false otherwise.
+func (e *PersonGeneration) IsExact() bool {
+	if e != nil {
+		switch *e {
+		case "allow_all", "allow_adult", "allow_none":
+			return true
+		}
+	}
+	return false
+}
+
+// ProminentPeople - Controls whether the model can generate images of prominent people. If used
+// with `person_generation`, `person_generation` takes precedence.
+type ProminentPeople string
+
+const (
+	ProminentPeopleAllow ProminentPeople = "allow"
+	ProminentPeopleBlock ProminentPeople = "block"
+)
+
+func (e ProminentPeople) ToPointer() *ProminentPeople {
+	return &e
+}
+
+// ProminentPeopleValues returns every known ProminentPeople value in schema order.
+func ProminentPeopleValues() []ProminentPeople {
+	return []ProminentPeople{
+		ProminentPeopleAllow,
+		ProminentPeopleBlock,
+	}
+}
+
+// IsExact returns true if the value matches a known enum value, false otherwise.
+func (e *ProminentPeople) IsExact() bool {
+	if e != nil {
+		switch *e {
+		case "allow", "block":
+			return true
+		}
+	}
+	return false
+}
+
+// ImageConfigTask - Optional image task. If not specified, the model decides what to do from
+// the input prompt and images.
+type ImageConfigTask string
+
+const (
+	ImageConfigTaskUpscale     ImageConfigTask = "upscale"
+	ImageConfigTaskSvgLayering ImageConfigTask = "svg_layering"
+)
+
+func (e ImageConfigTask) ToPointer() *ImageConfigTask {
+	return &e
+}
+
+// ImageConfigTaskValues returns every known ImageConfigTask value in schema order.
+func ImageConfigTaskValues() []ImageConfigTask {
+	return []ImageConfigTask{
+		ImageConfigTaskUpscale,
+		ImageConfigTaskSvgLayering,
+	}
+}
+
+// IsExact returns true if the value matches a known enum value, false otherwise.
+func (e *ImageConfigTask) IsExact() bool {
+	if e != nil {
+		switch *e {
+		case "upscale", "svg_layering":
 			return true
 		}
 	}
@@ -98,6 +225,14 @@ type ImageConfig struct {
 	// Specifies the size of generated images. Supported values are `1K`, `2K`,
 	// `4K`. If not specified, the model will use default value `1K`.
 	ImageSize *ImageConfigImageSize `json:"image_size,omitzero"`
+	// Controls whether the model can generate images of people.
+	PersonGeneration *PersonGeneration `json:"person_generation,omitzero"`
+	// Controls whether the model can generate images of prominent people. If used
+	// with `person_generation`, `person_generation` takes precedence.
+	ProminentPeople *ProminentPeople `json:"prominent_people,omitzero"`
+	// Optional image task. If not specified, the model decides what to do from
+	// the input prompt and images.
+	Task *ImageConfigTask `json:"task,omitzero"`
 }
 
 func (i ImageConfig) MarshalJSON() ([]byte, error) {
@@ -123,4 +258,25 @@ func (i *ImageConfig) GetImageSize() *ImageConfigImageSize {
 		return nil
 	}
 	return i.ImageSize
+}
+
+func (i *ImageConfig) GetPersonGeneration() *PersonGeneration {
+	if i == nil {
+		return nil
+	}
+	return i.PersonGeneration
+}
+
+func (i *ImageConfig) GetProminentPeople() *ProminentPeople {
+	if i == nil {
+		return nil
+	}
+	return i.ProminentPeople
+}
+
+func (i *ImageConfig) GetTask() *ImageConfigTask {
+	if i == nil {
+		return nil
+	}
+	return i.Task
 }

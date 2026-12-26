@@ -295,6 +295,32 @@ func InternalFormatMap(template string, variables map[string]any) (string, error
 	return formatMap(template, variables)
 }
 
+func validateURLPathParameter(paramName, value string) error {
+	for i := 0; i < len(value); i++ {
+		c := value[i]
+		if c <= 0x20 || c == 0x7f || c == '?' || c == '#' || c == '&' || c == '\\' || c == '{' || c == '}' {
+			return fmt.Errorf("invalid URL path parameter %q: contains disallowed character", paramName)
+		}
+	}
+	lower := strings.ToLower(value)
+	for _, seq := range []string{"%2f", "%5c", "%3f", "%23", "%00", "%25"} {
+		if strings.Contains(lower, seq) {
+			return fmt.Errorf("invalid URL path parameter %q: contains disallowed percent-encoded sequence", paramName)
+		}
+	}
+	for _, segment := range strings.Split(lower, "/") {
+		baseSegment := segment
+		if idx := strings.IndexByte(segment, ';'); idx >= 0 {
+			baseSegment = segment[:idx]
+		}
+		normalized := strings.ReplaceAll(baseSegment, "%2e", ".")
+		if normalized == "." || normalized == ".." {
+			return fmt.Errorf("invalid URL path parameter %q: path traversal is not allowed", paramName)
+		}
+	}
+	return nil
+}
+
 func formatMap(template string, variables map[string]any) (string, error) {
 	var buffer bytes.Buffer
 	for i := 0; i < len(template); i++ {
@@ -308,10 +334,15 @@ func formatMap(template string, variables map[string]any) (string, error) {
 				if value, ok := variables[key]; ok {
 					switch val := value.(type) {
 					case string:
+						if err := validateURLPathParameter(key, val); err != nil {
+							return "", err
+						}
 						buffer.WriteString(val)
 					default:
 						return "", errors.New("formatMap: nested interface or unsupported type found")
 					}
+				} else if key == "api_version" {
+					buffer.WriteString(template[i : j+1])
 				}
 				i = j
 			}
@@ -327,12 +358,16 @@ func formatMap(template string, variables map[string]any) (string, error) {
 //nolint:unused
 func applyConverterToSliceWithClientWithRoot(ac *apiClient, inputs []any, converter converterFuncWithClientWithRoot, rootObject map[string]any) ([]map[string]any, error) {
 	var outputs []map[string]any
-	for _, object := range inputs {
-		object, err := converter(ac, object.(map[string]any), nil, rootObject)
+	for i, object := range inputs {
+		fromObject, err := sliceElementToMap("applyConverterToSliceWithClientWithRoot", i, object)
 		if err != nil {
 			return nil, err
 		}
-		outputs = append(outputs, object)
+		output, err := converter(ac, fromObject, nil, rootObject)
+		if err != nil {
+			return nil, err
+		}
+		outputs = append(outputs, output)
 	}
 	return outputs, nil
 }
@@ -349,14 +384,31 @@ func InternalApplyConverterToSliceWithRoot(inputs []any, converter converterFunc
 //nolint:unused
 func applyConverterToSliceWithRoot(inputs []any, converter converterFuncWithRoot, rootObject map[string]any) ([]map[string]any, error) {
 	var outputs []map[string]any
-	for _, object := range inputs {
-		object, err := converter(object.(map[string]any), nil, rootObject)
+	for i, object := range inputs {
+		fromObject, err := sliceElementToMap("applyConverterToSliceWithRoot", i, object)
 		if err != nil {
 			return nil, err
 		}
-		outputs = append(outputs, object)
+		output, err := converter(fromObject, nil, rootObject)
+		if err != nil {
+			return nil, err
+		}
+		outputs = append(outputs, output)
 	}
 	return outputs, nil
+}
+
+// sliceElementToMap returns the slice element at index i as a converter input.
+func sliceElementToMap(fn string, i int, object any) (map[string]any, error) {
+	switch v := object.(type) {
+	case map[string]any:
+		return v, nil
+	case nil:
+		// Matches the Python SDK, which converts null to an empty object.
+		return map[string]any{}, nil
+	default:
+		return nil, fmt.Errorf("%s: element %d has type %T, want an object", fn, i, object)
+	}
 }
 
 // applyItemTransformerToSlice calls item transformer function to each element of the slice.
@@ -464,6 +516,7 @@ var defaultRetryHTTPStatusCodes = []int32{
 	502, // Bad gateway.
 	503, // Service unavailable.
 	504, // Gateway timeout.
+	529, // Overloaded.
 }
 
 // LINT.ThenChange(//depot/google3/third_party/py/google/genai/_api_client.py)

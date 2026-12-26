@@ -2,9 +2,7 @@ package stats
 
 import (
 	"math"
-	"math/rand"
 	"strings"
-	"time"
 )
 
 // NormSample generates random samples from a normal distribution
@@ -16,10 +14,11 @@ func NormSample(loc float64, scale float64, size int) []float64 {
 // NormPpfRvs generates random variates using the Point Percentile Function.
 // For more information please visit: https://demonstrations.wolfram.com/TheMethodOfInverseTransforms/
 func NormPpfRvs(loc float64, scale float64, size int) []float64 {
-	rand.Seed(time.Now().UnixNano())
 	var toReturn []float64
+	rngMu.Lock()
+	defer rngMu.Unlock()
 	for i := 0; i < size; i++ {
-		toReturn = append(toReturn, NormPpf(rand.Float64(), loc, scale))
+		toReturn = append(toReturn, NormPpf(rng.Float64(), loc, scale))
 	}
 	return toReturn
 }
@@ -27,12 +26,13 @@ func NormPpfRvs(loc float64, scale float64, size int) []float64 {
 // NormBoxMullerRvs generates random variates using the Box–Muller transform.
 // For more information please visit: http://mathworld.wolfram.com/Box-MullerTransformation.html
 func NormBoxMullerRvs(loc float64, scale float64, size int) []float64 {
-	rand.Seed(time.Now().UnixNano())
 	var toReturn []float64
+	rngMu.Lock()
+	defer rngMu.Unlock()
 	for i := 0; i < int(float64(size/2)+float64(size%2)); i++ {
 		// u1 and u2 are uniformly distributed random numbers between 0 and 1.
-		u1 := rand.Float64()
-		u2 := rand.Float64()
+		u1 := rng.Float64()
+		u2 := rng.Float64()
 		// x1 and x2 are normally distributed random numbers.
 		x1 := loc + (scale * (math.Sqrt(-2*math.Log(u1)) * math.Cos(2*math.Pi*u2)))
 		toReturn = append(toReturn, x1)
@@ -52,7 +52,11 @@ func NormPdf(x float64, loc float64, scale float64) float64 {
 // NormLogPdf is the log of the probability density function.
 func NormLogPdf(x float64, loc float64, scale float64) float64 {
 	z := (x - loc) / scale
-	return -0.5*z*z - math.Log(scale) - 0.5*math.Log(2*math.Pi)
+	logScale := math.Log(scale)
+	if scale < smallestNormal {
+		logScale = logSubnormal(scale)
+	}
+	return -0.5*z*z - logScale - 0.5*math.Log(2*math.Pi)
 }
 
 // NormCdf is the cumulative distribution function.
@@ -119,38 +123,28 @@ func NormPpf(p float64, loc float64, scale float64) (x float64) {
 		b4 = 6.680131188771972e+01
 		b5 = -1.328068155288572e+01
 
-		c1 = -7.784894002430293e-03
-		c2 = -3.223964580411365e-01
-		c3 = -2.400758277161838e+00
-		c4 = -2.549732539343734e+00
-		c5 = 4.374664141464968e+00
-		c6 = 2.938163982698783e+00
-
-		d1 = 7.784695709041462e-03
-		d2 = 3.224671290700398e-01
-		d3 = 2.445134137142996e+00
-		d4 = 3.754408661907416e+00
-
 		plow  = 0.02425
 		phigh = 1 - plow
 	)
 
-	if p < 0 || p > 1 {
-		return math.NaN()
-	} else if p == 0 {
-		return -math.Inf(0)
-	} else if p == 1 {
+	if p < normSmallestNormal {
+		if p < 0 {
+			return math.NaN()
+		} else if p == 0 {
+			return -math.Inf(0)
+		}
+		return normPpfSubnormal(p)*scale + loc
+	} else if p >= 1 {
+		if p > 1 {
+			return math.NaN()
+		}
 		return math.Inf(0)
 	}
 
 	if p < plow {
-		q := math.Sqrt(-2 * math.Log(p))
-		x = (((((c1*q+c2)*q+c3)*q+c4)*q+c5)*q + c6) /
-			((((d1*q+d2)*q+d3)*q+d4)*q + 1)
+		x = normPpfTail(math.Log(p))
 	} else if phigh < p {
-		q := math.Sqrt(-2 * math.Log(1-p))
-		x = -(((((c1*q+c2)*q+c3)*q+c4)*q+c5)*q + c6) /
-			((((d1*q+d2)*q+d3)*q+d4)*q + 1)
+		x = -normPpfTail(math.Log(1 - p))
 	} else {
 		q := p - 0.5
 		r := q * q
@@ -171,6 +165,38 @@ func NormPpf(p float64, loc float64, scale float64) (x float64) {
 	x = x - u/(1+x*u/2)
 
 	return x*scale + loc
+}
+
+// normPpfTail is Acklam's approximation to the standard normal quantile
+// below plow, given log(p).
+func normPpfTail(logp float64) float64 {
+	const (
+		c1 = -7.784894002430293e-03
+		c2 = -3.223964580411365e-01
+		c3 = -2.400758277161838e+00
+		c4 = -2.549732539343734e+00
+		c5 = 4.374664141464968e+00
+		c6 = 2.938163982698783e+00
+
+		d1 = 7.784695709041462e-03
+		d2 = 3.224671290700398e-01
+		d3 = 2.445134137142996e+00
+		d4 = 3.754408661907416e+00
+	)
+	q := math.Sqrt(-2 * logp)
+	return (((((c1*q+c2)*q+c3)*q+c4)*q+c5)*q + c6) /
+		((((d1*q+d2)*q+d3)*q+d4)*q + 1)
+}
+
+// normPpfSubnormal returns the standard normal quantile of a subnormal p.
+// There exp(x*x/2) in NormPpf's Halley step overflows and math.Log is wrong
+// on amd64, so log(p) is taken after scaling p into the normal range and the
+// estimate is refined by one Newton step on log(cdf(x)) = log(p) instead.
+func normPpfSubnormal(p float64) float64 {
+	logp := math.Log(p*0x1p52) - 52*math.Ln2
+	x := normPpfTail(logp)
+	logCdf := normLogTail(-x)
+	return x - (logCdf-logp)/math.Exp(NormLogPdf(x, 0, 1)-logCdf)
 }
 
 // NormIsf is the inverse survival function (inverse of sf).
@@ -233,7 +259,12 @@ func NormStats(loc float64, scale float64, moments string) []float64 {
 
 // NormEntropy is the differential entropy of the RV.
 func NormEntropy(loc float64, scale float64) float64 {
-	return math.Log(scale * math.Sqrt(2*math.Pi*math.E))
+	v := scale * math.Sqrt(2*math.Pi*math.E)
+	if v < smallestNormal {
+		// The subnormal product has lost digits, so take log(scale) apart.
+		return logSubnormal(scale) + 0.5*math.Log(2*math.Pi*math.E)
+	}
+	return math.Log(v)
 }
 
 // NormFit returns the maximum likelihood estimators for the Normal Distribution.

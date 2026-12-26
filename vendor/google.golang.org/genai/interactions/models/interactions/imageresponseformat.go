@@ -44,11 +44,64 @@ func (e ImageResponseFormatAspectRatio) ToPointer() *ImageResponseFormatAspectRa
 	return &e
 }
 
+// ImageResponseFormatAspectRatioValues returns every known ImageResponseFormatAspectRatio value in schema order.
+func ImageResponseFormatAspectRatioValues() []ImageResponseFormatAspectRatio {
+	return []ImageResponseFormatAspectRatio{
+		ImageResponseFormatAspectRatioEleven,
+		ImageResponseFormatAspectRatioTwentyThree,
+		ImageResponseFormatAspectRatioThirtyTwo,
+		ImageResponseFormatAspectRatioThirtyFour,
+		ImageResponseFormatAspectRatioFortyThree,
+		ImageResponseFormatAspectRatioFortyFive,
+		ImageResponseFormatAspectRatioFiftyFour,
+		ImageResponseFormatAspectRatioNineHundredAndSixteen,
+		ImageResponseFormatAspectRatioOneHundredAndSixtyNine,
+		ImageResponseFormatAspectRatioTwoHundredAndNineteen,
+		ImageResponseFormatAspectRatioEighteen,
+		ImageResponseFormatAspectRatioEightyOne,
+		ImageResponseFormatAspectRatioFourteen,
+		ImageResponseFormatAspectRatioFortyOne,
+	}
+}
+
 // IsExact returns true if the value matches a known enum value, false otherwise.
 func (e *ImageResponseFormatAspectRatio) IsExact() bool {
 	if e != nil {
 		switch *e {
 		case "1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9", "1:8", "8:1", "1:4", "4:1":
+			return true
+		}
+	}
+	return false
+}
+
+// ImageBackground - Background transparency mode for the image output.
+type ImageBackground string
+
+const (
+	ImageBackgroundAuto        ImageBackground = "auto"
+	ImageBackgroundTransparent ImageBackground = "transparent"
+	ImageBackgroundOpaque      ImageBackground = "opaque"
+)
+
+func (e ImageBackground) ToPointer() *ImageBackground {
+	return &e
+}
+
+// ImageBackgroundValues returns every known ImageBackground value in schema order.
+func ImageBackgroundValues() []ImageBackground {
+	return []ImageBackground{
+		ImageBackgroundAuto,
+		ImageBackgroundTransparent,
+		ImageBackgroundOpaque,
+	}
+}
+
+// IsExact returns true if the value matches a known enum value, false otherwise.
+func (e *ImageBackground) IsExact() bool {
+	if e != nil {
+		switch *e {
+		case "auto", "transparent", "opaque":
 			return true
 		}
 	}
@@ -65,6 +118,14 @@ const (
 
 func (e ImageResponseFormatDelivery) ToPointer() *ImageResponseFormatDelivery {
 	return &e
+}
+
+// ImageResponseFormatDeliveryValues returns every known ImageResponseFormatDelivery value in schema order.
+func ImageResponseFormatDeliveryValues() []ImageResponseFormatDelivery {
+	return []ImageResponseFormatDelivery{
+		ImageResponseFormatDeliveryInline,
+		ImageResponseFormatDeliveryURI,
+	}
 }
 
 // IsExact returns true if the value matches a known enum value, false otherwise.
@@ -86,17 +147,29 @@ const (
 	ImageResponseFormatImageSizeOneK                 ImageResponseFormatImageSize = "1K"
 	ImageResponseFormatImageSizeTwoK                 ImageResponseFormatImageSize = "2K"
 	ImageResponseFormatImageSizeFourK                ImageResponseFormatImageSize = "4K"
+	ImageResponseFormatImageSizeEightK               ImageResponseFormatImageSize = "8K"
 )
 
 func (e ImageResponseFormatImageSize) ToPointer() *ImageResponseFormatImageSize {
 	return &e
 }
 
+// ImageResponseFormatImageSizeValues returns every known ImageResponseFormatImageSize value in schema order.
+func ImageResponseFormatImageSizeValues() []ImageResponseFormatImageSize {
+	return []ImageResponseFormatImageSize{
+		ImageResponseFormatImageSizeFiveHundredAndTwelve,
+		ImageResponseFormatImageSizeOneK,
+		ImageResponseFormatImageSizeTwoK,
+		ImageResponseFormatImageSizeFourK,
+		ImageResponseFormatImageSizeEightK,
+	}
+}
+
 // IsExact returns true if the value matches a known enum value, false otherwise.
 func (e *ImageResponseFormatImageSize) IsExact() bool {
 	if e != nil {
 		switch *e {
-		case "512", "1K", "2K", "4K":
+		case "512", "1K", "2K", "4K", "8K":
 			return true
 		}
 	}
@@ -108,17 +181,26 @@ type ImageResponseFormatMimeType string
 
 const (
 	ImageResponseFormatMimeTypeImageJpeg ImageResponseFormatMimeType = "image/jpeg"
+	ImageResponseFormatMimeTypeImagePng  ImageResponseFormatMimeType = "image/png"
 )
 
 func (e ImageResponseFormatMimeType) ToPointer() *ImageResponseFormatMimeType {
 	return &e
 }
 
+// ImageResponseFormatMimeTypeValues returns every known ImageResponseFormatMimeType value in schema order.
+func ImageResponseFormatMimeTypeValues() []ImageResponseFormatMimeType {
+	return []ImageResponseFormatMimeType{
+		ImageResponseFormatMimeTypeImageJpeg,
+		ImageResponseFormatMimeTypeImagePng,
+	}
+}
+
 // IsExact returns true if the value matches a known enum value, false otherwise.
 func (e *ImageResponseFormatMimeType) IsExact() bool {
 	if e != nil {
 		switch *e {
-		case "image/jpeg":
+		case "image/jpeg", "image/png":
 			return true
 		}
 	}
@@ -129,8 +211,13 @@ func (e *ImageResponseFormatMimeType) IsExact() bool {
 type ImageResponseFormat struct {
 	// The aspect ratio for the image output.
 	AspectRatio *ImageResponseFormatAspectRatio `json:"aspect_ratio,omitzero"`
+	// Background transparency mode for the image output.
+	Background *ImageBackground `json:"background,omitzero"`
 	// The delivery mode for the image output.
 	Delivery *ImageResponseFormatDelivery `json:"delivery,omitzero"`
+	// The Cloud Storage URI to write the image output to. Required for Vertex if
+	// delivery mode is URI.
+	GcsURI *string `json:"gcs_uri,omitzero"`
 	// The size of the image output.
 	ImageSize *ImageResponseFormatImageSize `json:"image_size,omitzero"`
 	// The MIME type of the image output.
@@ -157,11 +244,25 @@ func (i *ImageResponseFormat) GetAspectRatio() *ImageResponseFormatAspectRatio {
 	return i.AspectRatio
 }
 
+func (i *ImageResponseFormat) GetBackground() *ImageBackground {
+	if i == nil {
+		return nil
+	}
+	return i.Background
+}
+
 func (i *ImageResponseFormat) GetDelivery() *ImageResponseFormatDelivery {
 	if i == nil {
 		return nil
 	}
 	return i.Delivery
+}
+
+func (i *ImageResponseFormat) GetGcsURI() *string {
+	if i == nil {
+		return nil
+	}
+	return i.GcsURI
 }
 
 func (i *ImageResponseFormat) GetImageSize() *ImageResponseFormatImageSize {

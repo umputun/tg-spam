@@ -15,11 +15,7 @@ import (
 	"modernc.org/memory"
 )
 
-const (
-	// allocaBump selects the alloca(3) bump region, see allocaChunk.
-	allocaBump = true
-	memgrind   = false
-)
+const memgrind = false
 
 var (
 	allocator memory.Allocator

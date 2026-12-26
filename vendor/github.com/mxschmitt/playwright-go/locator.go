@@ -28,13 +28,24 @@ func newLocator(frame *frameImpl, selector string, options ...LocatorOptions) *l
 	}
 	locator := &locatorImpl{frame: frame, selector: selector, options: option, err: nil}
 	if option.HasText != nil {
-		selector += fmt.Sprintf(` >> internal:has-text=%s`, escapeForTextSelector(option.HasText, false))
+		escaped, err := escapeForTextSelector(option.HasText, false)
+		if err != nil {
+			locator.err = errors.Join(locator.err, fmt.Errorf("HasText: %w", err))
+		} else {
+			selector += fmt.Sprintf(` >> internal:has-text=%s`, escaped)
+		}
 	}
 	if option.HasNotText != nil {
-		selector += fmt.Sprintf(` >> internal:has-not-text=%s`, escapeForTextSelector(option.HasNotText, false))
+		escaped, err := escapeForTextSelector(option.HasNotText, false)
+		if err != nil {
+			locator.err = errors.Join(locator.err, fmt.Errorf("HasNotText: %w", err))
+		} else {
+			selector += fmt.Sprintf(` >> internal:has-not-text=%s`, escaped)
+		}
 	}
 	if option.Has != nil {
 		has := option.Has.(*locatorImpl)
+		locator.err = errors.Join(locator.err, has.err)
 		if frame != has.frame {
 			locator.err = errors.Join(locator.err, ErrLocatorNotSameFrame)
 		} else {
@@ -43,6 +54,7 @@ func newLocator(frame *frameImpl, selector string, options ...LocatorOptions) *l
 	}
 	if option.HasNot != nil {
 		hasNot := option.HasNot.(*locatorImpl)
+		locator.err = errors.Join(locator.err, hasNot.err)
 		if frame != hasNot.frame {
 			locator.err = errors.Join(locator.err, ErrLocatorNotSameFrame)
 		} else {
@@ -56,6 +68,16 @@ func newLocator(frame *frameImpl, selector string, options ...LocatorOptions) *l
 	locator.selector = selector
 
 	return locator
+}
+
+// newErrorLocator returns a Locator that only carries err. The GetBy* methods
+// return a Locator with no error slot of their own, so an unsupported argument
+// type is reported the same way an invalid selector parameter already is: the
+// error surfaces via Err() and from every action on the locator, rather than
+// panicking. Upstream needs no equivalent because its `string | RegExp`
+// parameter types reject these arguments at compile time.
+func newErrorLocator(frame *frameImpl, err error) *locatorImpl {
+	return &locatorImpl{frame: frame, options: &LocatorOptions{}, err: err}
 }
 
 func (l *locatorImpl) equals(locator Locator) bool {
@@ -74,6 +96,14 @@ func (l *locatorImpl) withError(err error) *locatorImpl {
 	}
 }
 
+// derive returns a locator for selector that keeps l's error, so that every
+// locator built from an invalid locator reports the same error.
+func (l *locatorImpl) derive(selector string, options ...LocatorOptions) *locatorImpl {
+	locator := newLocator(l.frame, selector, options...)
+	locator.err = errors.Join(l.err, locator.err)
+	return locator
+}
+
 func (l *locatorImpl) Err() error {
 	return l.err
 }
@@ -81,7 +111,7 @@ func (l *locatorImpl) Err() error {
 func (l *locatorImpl) Describe(description string) Locator {
 	// Embed the description into the selector via the internal:describe engine so
 	// it reaches the server (traces, error messages, call logs), matching upstream.
-	return newLocator(l.frame, l.selector+" >> internal:describe="+escapeText(description))
+	return l.derive(l.selector + " >> internal:describe=" + escapeText(description))
 }
 
 func (l *locatorImpl) Description() (string, error) {
@@ -136,14 +166,18 @@ func (l *locatorImpl) And(locator Locator) Locator {
 	if l.frame != locator.(*locatorImpl).frame {
 		return l.withError(ErrLocatorNotSameFrame)
 	}
-	return newLocator(l.frame, l.selector+` >> internal:and=`+escapeText(locator.(*locatorImpl).selector))
+	combined := l.derive(l.selector + ` >> internal:and=` + escapeText(locator.(*locatorImpl).selector))
+	combined.err = errors.Join(combined.err, locator.(*locatorImpl).err)
+	return combined
 }
 
 func (l *locatorImpl) Or(locator Locator) Locator {
 	if l.frame != locator.(*locatorImpl).frame {
 		return l.withError(ErrLocatorNotSameFrame)
 	}
-	return newLocator(l.frame, l.selector+` >> internal:or=`+escapeText(locator.(*locatorImpl).selector))
+	combined := l.derive(l.selector + ` >> internal:or=` + escapeText(locator.(*locatorImpl).selector))
+	combined.err = errors.Join(combined.err, locator.(*locatorImpl).err)
+	return combined
 }
 
 func (l *locatorImpl) Blur(options ...LocatorBlurOptions) error {
@@ -154,12 +188,11 @@ func (l *locatorImpl) Blur(options ...LocatorBlurOptions) error {
 		"selector": l.selector,
 		"strict":   true,
 	}
-	if len(options) == 1 && options[0].Timeout != nil {
-		params["timeout"] = options[0].Timeout
-	} else {
-		params["timeout"] = float64(30000) // default 30s, required in Playwright v1.57+
+	var explicit *float64
+	if len(options) == 1 {
+		explicit = options[0].Timeout
 	}
-	_, err := l.frame.channel.Send("blur", params)
+	_, err := l.frame.channel.SendWithTimeout("blur", resolveTimeout(l.frame.page.timeoutSettings, explicit), params)
 	return err
 }
 
@@ -171,7 +204,12 @@ func (l *locatorImpl) AriaSnapshot(options ...LocatorAriaSnapshotOptions) (strin
 	if len(options) == 1 {
 		option = options[0]
 	}
-	ret, err := l.frame.channel.Send("ariaSnapshot", option,
+	var explicit *float64
+	if option.Timeout != nil {
+		explicit = option.Timeout
+	}
+	// ariaSnapshot may use LocatorAriaSnapshotOptions
+	ret, err := l.frame.channel.SendWithTimeout("ariaSnapshot", resolveTimeout(l.frame.page.timeoutSettings, explicit), option,
 		map[string]any{"selector": l.selector})
 	if err != nil {
 		return "", err
@@ -243,7 +281,7 @@ func (l *locatorImpl) Click(options ...LocatorClickOptions) error {
 }
 
 func (l *locatorImpl) ContentFrame() FrameLocator {
-	return newFrameLocator(l.frame, l.selector)
+	return &frameLocatorImpl{frame: l.frame, frameSelector: l.selector, err: l.err}
 }
 
 func (l *locatorImpl) Count() (int, error) {
@@ -335,14 +373,12 @@ func (l *locatorImpl) Drop(payload Payload, options ...LocatorDropOptions) error
 		if options[0].Position != nil {
 			params["position"] = options[0].Position
 		}
-		if options[0].Timeout != nil {
-			params["timeout"] = options[0].Timeout
-		}
 	}
-	if _, ok := params["timeout"]; !ok {
-		params["timeout"] = float64(30000) // default 30s, required in Playwright v1.57+
+	var dropTimeout *float64
+	if len(options) == 1 {
+		dropTimeout = options[0].Timeout
 	}
-	_, err := l.frame.channel.Send("drop", params)
+	_, err := l.frame.channel.SendWithTimeout("drop", resolveTimeout(l.frame.page.timeoutSettings, dropTimeout), params)
 	return err
 }
 
@@ -425,13 +461,13 @@ func (l *locatorImpl) Fill(value string, options ...LocatorFillOptions) error {
 
 func (l *locatorImpl) Filter(options ...LocatorFilterOptions) Locator {
 	if len(options) == 1 {
-		return newLocator(l.frame, l.selector, LocatorOptions(options[0]))
+		return l.derive(l.selector, LocatorOptions(options[0]))
 	}
-	return newLocator(l.frame, l.selector)
+	return l.derive(l.selector)
 }
 
 func (l *locatorImpl) First() Locator {
-	return newLocator(l.frame, l.selector+" >> nth=0")
+	return l.derive(l.selector + " >> nth=0")
 }
 
 func (l *locatorImpl) Focus(options ...LocatorFocusOptions) error {
@@ -450,7 +486,7 @@ func (l *locatorImpl) Focus(options ...LocatorFocusOptions) error {
 }
 
 func (l *locatorImpl) FrameLocator(selector string) FrameLocator {
-	return newFrameLocator(l.frame, l.selector+" >> "+selector)
+	return &frameLocatorImpl{frame: l.frame, frameSelector: l.selector + " >> " + selector, err: l.err}
 }
 
 func (l *locatorImpl) GetAttribute(name string, options ...LocatorGetAttributeOptions) (string, error) {
@@ -475,7 +511,11 @@ func (l *locatorImpl) GetByAltText(text any, options ...LocatorGetByAltTextOptio
 			exact = true
 		}
 	}
-	return l.Locator(getByAltTextSelector(text, exact))
+	selector, err := getByAltTextSelector(text, exact)
+	if err != nil {
+		return l.withError(err)
+	}
+	return l.Locator(selector)
 }
 
 func (l *locatorImpl) GetByLabel(text any, options ...LocatorGetByLabelOptions) Locator {
@@ -485,7 +525,11 @@ func (l *locatorImpl) GetByLabel(text any, options ...LocatorGetByLabelOptions) 
 			exact = true
 		}
 	}
-	return l.Locator(getByLabelSelector(text, exact))
+	selector, err := getByLabelSelector(text, exact)
+	if err != nil {
+		return l.withError(err)
+	}
+	return l.Locator(selector)
 }
 
 func (l *locatorImpl) GetByPlaceholder(text any, options ...LocatorGetByPlaceholderOptions) Locator {
@@ -495,15 +539,27 @@ func (l *locatorImpl) GetByPlaceholder(text any, options ...LocatorGetByPlacehol
 			exact = true
 		}
 	}
-	return l.Locator(getByPlaceholderSelector(text, exact))
+	selector, err := getByPlaceholderSelector(text, exact)
+	if err != nil {
+		return l.withError(err)
+	}
+	return l.Locator(selector)
 }
 
 func (l *locatorImpl) GetByRole(role AriaRole, options ...LocatorGetByRoleOptions) Locator {
-	return l.Locator(getByRoleSelector(role, options...))
+	selector, err := getByRoleSelector(role, options...)
+	if err != nil {
+		return l.withError(err)
+	}
+	return l.Locator(selector)
 }
 
 func (l *locatorImpl) GetByTestId(testId any) Locator {
-	return l.Locator(getByTestIdSelector(getTestIdAttributeName(), testId))
+	selector, err := getByTestIdSelector(getTestIdAttributeName(), testId)
+	if err != nil {
+		return l.withError(err)
+	}
+	return l.Locator(selector)
 }
 
 func (l *locatorImpl) GetByText(text any, options ...LocatorGetByTextOptions) Locator {
@@ -513,7 +569,11 @@ func (l *locatorImpl) GetByText(text any, options ...LocatorGetByTextOptions) Lo
 			exact = true
 		}
 	}
-	return l.Locator(getByTextSelector(text, exact))
+	selector, err := getByTextSelector(text, exact)
+	if err != nil {
+		return l.withError(err)
+	}
+	return l.Locator(selector)
 }
 
 func (l *locatorImpl) GetByTitle(text any, options ...LocatorGetByTitleOptions) Locator {
@@ -523,7 +583,11 @@ func (l *locatorImpl) GetByTitle(text any, options ...LocatorGetByTitleOptions) 
 			exact = true
 		}
 	}
-	return l.Locator(getByTitleSelector(text, exact))
+	selector, err := getByTitleSelector(text, exact)
+	if err != nil {
+		return l.withError(err)
+	}
+	return l.Locator(selector)
 }
 
 func (l *locatorImpl) HideHighlight() error {
@@ -694,7 +758,7 @@ func (l *locatorImpl) IsVisible(options ...LocatorIsVisibleOptions) (bool, error
 }
 
 func (l *locatorImpl) Last() Locator {
-	return newLocator(l.frame, l.selector+" >> nth=-1")
+	return l.derive(l.selector + " >> nth=-1")
 }
 
 func (l *locatorImpl) Locator(selectorOrLocator any, options ...LocatorLocatorOptions) Locator {
@@ -710,24 +774,22 @@ func (l *locatorImpl) Locator(selectorOrLocator any, options ...LocatorLocatorOp
 
 	selector, ok := selectorOrLocator.(string)
 	if ok {
-		return newLocator(l.frame, l.selector+" >> "+selector, option)
+		return l.derive(l.selector+" >> "+selector, option)
 	}
 	locator, ok := selectorOrLocator.(*locatorImpl)
 	if ok {
 		if l.frame != locator.frame {
 			return l.withError(ErrLocatorNotSameFrame)
 		}
-		return newLocator(
-			l.frame,
-			l.selector+" >> internal:chain="+escapeText(locator.selector),
-			option,
-		)
+		chained := l.derive(l.selector+" >> internal:chain="+escapeText(locator.selector), option)
+		chained.err = errors.Join(chained.err, locator.err)
+		return chained
 	}
 	return l.withError(fmt.Errorf("invalid locator parameter: %v", selectorOrLocator))
 }
 
 func (l *locatorImpl) Nth(index int) Locator {
-	return newLocator(l.frame, l.selector+" >> nth="+strconv.Itoa(index))
+	return l.derive(l.selector + " >> nth=" + strconv.Itoa(index))
 }
 
 func (l *locatorImpl) Page() (Page, error) {
@@ -931,6 +993,14 @@ func (l *locatorImpl) Uncheck(options ...LocatorUncheckOptions) error {
 	return l.frame.Uncheck(l.selector, opt)
 }
 
+func (l *locatorImpl) Within(locator Locator) Locator {
+	return locator.Locator(l)
+}
+
+func (l *locatorImpl) Visible() Locator {
+	return l.derive(l.selector, LocatorOptions{Visible: Bool(true)})
+}
+
 func (l *locatorImpl) WaitFor(options ...LocatorWaitForOptions) error {
 	if l.err != nil {
 		return l.err
@@ -961,12 +1031,12 @@ func (l *locatorImpl) withElement(
 	if len(options) == 1 {
 		option.Timeout = options[0].Timeout
 	}
-	// Mirror upstream `_withElement`: when an explicit timeout is provided, the
-	// total budget for waitForSelector plus the inner action is bounded by that
-	// single timeout. Compute a deadline up front and hand the inner action the
-	// remaining budget instead of repeating the full timeout.
+	// Mirror upstream `_withElement`: resolve the effective timeout once and use
+	// one budget for waitForSelector plus the inner action. A zero timeout means
+	// unlimited and must remain zero for both stages.
+	option.Timeout = resolveTimeout(l.frame.page.timeoutSettings, option.Timeout)
 	var deadline *time.Time
-	if option.Timeout != nil {
+	if *option.Timeout > 0 {
 		d := time.Now().Add(time.Duration(*option.Timeout) * time.Millisecond)
 		deadline = &d
 	}
@@ -975,7 +1045,7 @@ func (l *locatorImpl) withElement(
 		return nil, err
 	}
 
-	var remaining *float64
+	remaining := option.Timeout
 	if deadline != nil {
 		ms := float64(time.Until(*deadline).Milliseconds())
 		// Floor at 1ms, not 0: the protocol treats timeout 0 as "disable timeout"
@@ -996,6 +1066,28 @@ func (l *locatorImpl) withElement(
 	return result, nil
 }
 
+func (l *locatorImpl) WaitForFunction(expression string, arg any, options ...LocatorWaitForFunctionOptions) error {
+	if l.err != nil {
+		return l.err
+	}
+	var explicit *float64
+	if len(options) == 1 {
+		explicit = options[0].Timeout
+	}
+	params := map[string]any{
+		"selector":   l.selector,
+		"strict":     true,
+		"expression": expression,
+		"arg":        serializeArgument(arg),
+	}
+	_, err := l.frame.channel.SendWithTimeout(
+		"waitForFunction",
+		resolveTimeout(l.frame.page.timeoutSettings, explicit),
+		params,
+	)
+	return err
+}
+
 func (l *locatorImpl) expect(expression string, options frameExpectOptions) (*frameExpectResult, error) {
 	if l.err != nil {
 		return nil, l.err
@@ -1008,7 +1100,7 @@ func (l *locatorImpl) expect(expression string, options frameExpectOptions) (*fr
 		overrides["expectedValue"] = serializeArgument(options.ExpectedValue)
 		options.ExpectedValue = nil
 	}
-	_, err := l.frame.channel.SendReturnAsDict("expect", options, overrides)
+	_, err := l.frame.channel.SendReturnAsDictWithTimeout("expect", options.Timeout, options, overrides)
 	if err != nil {
 		// Since v1.61 a failed assertion is reported as a server error carrying
 		// structured errorDetails rather than a `{ matches: false }` result.
@@ -1023,6 +1115,9 @@ func (l *locatorImpl) expect(expression string, options frameExpectOptions) (*fr
 			if v, ok := detailed.details["timedOut"].(bool); ok {
 				result.TimedOut = &v
 			}
+			if v, ok := detailed.details["customErrorMessage"].(string); ok {
+				result.ErrorMessage = v
+			}
 			return result, nil
 		}
 		return nil, err
@@ -1032,13 +1127,16 @@ func (l *locatorImpl) expect(expression string, options frameExpectOptions) (*fr
 }
 
 func (l *locatorImpl) Normalize() Locator {
-	result, err := l.frame.channel.Send("resolveSelector", map[string]any{
+	if l.err != nil {
+		return l
+	}
+	result, err := l.frame.channel.SendReturnAsDict("resolveSelector", map[string]any{
 		"selector": l.selector,
 	})
 	if err != nil {
 		return l
 	}
-	if selector, ok := result.(string); ok {
+	if selector, ok := result["resolvedSelector"].(string); ok {
 		return newLocator(l.frame, selector)
 	}
 	return l

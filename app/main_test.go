@@ -826,7 +826,7 @@ func Test_makeDetectorGeminiRequest(t *testing.T) {
 	spam, cr := makeDetector(settings).Check(spamcheck.Request{Msg: "message to judge", UserID: "123"})
 	assert.True(t, spam, "%+v", cr)
 	assert.Equal(t, "gemini-token", apiKey)
-	assert.Contains(t, urlPath, "test-model")
+	assert.Equal(t, "/v1beta/models/test-model:generateContent", urlPath)
 	assert.Contains(t, string(body), "custom prompt")
 }
 

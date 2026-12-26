@@ -3,18 +3,12 @@ package stats
 import (
 	"math"
 	"sort"
-	"time"
 )
 
 // float64ToInt rounds a float64 to an int
 func float64ToInt(input float64) (output int) {
 	r, _ := Round(input, 0)
 	return int(r)
-}
-
-// unixnano returns nanoseconds from UTC epoch
-func unixnano() int64 {
-	return time.Now().UTC().UnixNano()
 }
 
 // copyslice copies a slice of float64s
@@ -43,13 +37,39 @@ func hasNaN(input Float64Data) bool {
 func unitExponent(input Float64Data) int {
 	var max float64
 	for _, v := range input {
-		max = math.Max(max, math.Abs(v))
+		// A plain comparison is several times faster than math.Max. A NaN
+		// still wins: a != a catches it, and nothing compares greater after.
+		if a := math.Abs(v); a > max || a != a {
+			max = a
+		}
 	}
 	_, e := math.Frexp(max)
 	if e < -1021 {
 		e = -1021
 	}
 	return e
+}
+
+// smallestNormal is the smallest positive normal float64, 2^-1022.
+const smallestNormal = math.SmallestNonzeroFloat64 * (1 << 52)
+
+// logSubnormal returns math.Log(x) for a subnormal x, 0 < x < smallestNormal.
+// amd64's assembly math.Log is wrong for subnormals (it returns -709.09
+// instead of -744.44 for 5e-324), so x is scaled into the normal range by
+// 2^52 first. Callers test x < smallestNormal themselves and call math.Log
+// otherwise, which keeps the common path as fast as a plain math.Log.
+func logSubnormal(x float64) float64 {
+	return math.Log(math.Ldexp(x, 52)) - 52*math.Ln2
+}
+
+// expLarge returns math.Exp(x) for x > 700. amd64's assembly math.Exp
+// overflows above about 709.44, short of the true limit of 709.78, so it
+// takes the square root first. Callers test x > 700 themselves and call
+// math.Exp otherwise, which keeps the common path as fast as a plain
+// math.Exp.
+func expLarge(x float64) float64 {
+	h := math.Exp(x / 2)
+	return h * h
 }
 
 // sortedCopy returns a sorted copy of float64s

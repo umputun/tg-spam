@@ -653,7 +653,7 @@ func (m FileSearchStores) uploadToFileSearchStore(ctx context.Context, fileSearc
 	if m.apiClient.ClientConfig().Backend == BackendVertexAI {
 		path, err = InternalFormatMap("None", urlParams)
 	} else {
-		path, err = InternalFormatMap("upload/v1beta/{file_search_store_name}:uploadToFileSearchStore", urlParams)
+		path, err = InternalFormatMap("upload/{api_version}/{file_search_store_name}:uploadToFileSearchStore", urlParams)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("invalid url params: %#v.\n%w", urlParams, err)
@@ -827,7 +827,6 @@ func (m FileSearchStores) UploadToFileSearchStore(ctx context.Context, r io.Read
 		httpOptions.Headers = http.Header{}
 	}
 
-	httpOptions.APIVersion = ""
 	httpOptions.Headers.Add("Content-Type", "application/json")
 	httpOptions.Headers.Add("X-Goog-Upload-Protocol", "resumable")
 	httpOptions.Headers.Add("X-Goog-Upload-Command", "start")
@@ -894,23 +893,62 @@ func (m FileSearchStores) UploadToFileSearchStoreFromPath(ctx context.Context, p
 	return m.UploadToFileSearchStore(ctx, osf, FileSearchStoreName, &copiedCfg)
 }
 
+func validateMediaPath(uri string) (string, error) {
+	if uri == "" {
+		return "", fmt.Errorf("invalid uri format: %s, expected to contain /media/", uri)
+	}
+	u, err := url.Parse(uri)
+	if err != nil {
+		return "", fmt.Errorf("failed to parse uri: %w", err)
+	}
+	if u.Scheme != "" && !strings.EqualFold(u.Scheme, "http") && !strings.EqualFold(u.Scheme, "https") {
+		return "", fmt.Errorf("invalid uri scheme: %s", uri)
+	}
+	if u.Scheme == "" && (u.Host != "" || strings.HasPrefix(uri, "//")) {
+		return "", fmt.Errorf("invalid uri format (unexpected authority): %s", uri)
+	}
+
+	rawBeforeQuery := uri
+	if idx := strings.IndexAny(rawBeforeQuery, "?#"); idx >= 0 {
+		rawBeforeQuery = rawBeforeQuery[:idx]
+	}
+	if err := validateURLPathParameter("uri", rawBeforeQuery); err != nil {
+		return "", err
+	}
+
+	path := u.Path
+	if path == "" {
+		return "", fmt.Errorf("invalid uri format (no path): %s", uri)
+	}
+	if err := validateURLPathParameter("uri", path); err != nil {
+		return "", err
+	}
+	if strings.Contains(path, "%") {
+		return "", fmt.Errorf("invalid uri format (disallowed character in path): %s", uri)
+	}
+
+	path = strings.TrimPrefix(path, "/")
+	if path == "" || strings.HasPrefix(path, "/") || strings.HasSuffix(path, "/") || strings.Contains(path, "//") || !strings.Contains(path, "/media/") {
+		return "", fmt.Errorf("invalid uri format: %s, expected to contain /media/", uri)
+	}
+
+	return path, nil
+}
+
 // DownloadMedia downloads media using a Media ID or URI.
 func (m FileSearchStores) DownloadMedia(ctx context.Context, uri string, config *DownloadMediaConfig) ([]byte, error) {
 	if m.apiClient.clientConfig.Backend == BackendVertexAI {
 		return nil, fmt.Errorf("method DownloadMedia is only supported in the Gemini Developer client. You can choose to use Gemini Developer client by setting ClientConfig.Backend to BackendGeminiAPI.")
 	}
 
+	path, err := validateMediaPath(uri)
+	if err != nil {
+		return nil, err
+	}
+
 	u, err := url.Parse(uri)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse uri: %w", err)
-	}
-	path := u.Path
-	if strings.HasPrefix(path, "/") {
-		path = strings.TrimPrefix(path, "/")
-	}
-
-	if !strings.Contains(path, "/media/") {
-		return nil, fmt.Errorf("invalid uri format: %s, expected to contain /media/", uri)
 	}
 
 	q := u.Query()
