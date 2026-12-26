@@ -3090,6 +3090,48 @@ func TestDetector_RemoveSpamHam(t *testing.T) {
 	})
 }
 
+func TestDetector_RemoveSpamSimilarity(t *testing.T) {
+	const msg = "win free iphone today"
+
+	tests := []struct {
+		name    string
+		initial string   // spam samples loaded on start
+		updates []string // samples added with UpdateSpam
+	}{
+		{name: "sample loaded on start", initial: "lottery prize\n" + msg},
+		{name: "sample added on the fly", initial: "lottery prize", updates: []string{msg}},
+		{name: "same sample added twice", initial: "lottery prize", updates: []string{msg, msg}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			upd := &mocks.SampleUpdaterMock{
+				AppendFunc: func(string) error { return nil },
+				RemoveFunc: func(string) error { return errors.New("remove error") },
+			}
+			d := NewDetector(Config{MaxAllowedEmoji: -1, SimilarityThreshold: 0.5})
+			d.WithSpamUpdater(upd)
+			_, err := d.LoadSamples(strings.NewReader(""), []io.Reader{strings.NewReader(tt.initial)}, nil)
+			require.NoError(t, err)
+			for _, m := range tt.updates {
+				require.NoError(t, d.UpdateSpam(m))
+			}
+
+			require.Error(t, d.RemoveSpam(msg))
+			spam, cr := d.Check(spamcheck.Request{Msg: msg})
+			assert.True(t, spam, "sample should stay when the storage fails to remove it, %+v", cr)
+
+			upd.RemoveFunc = func(string) error { return nil }
+			require.NoError(t, d.RemoveSpam(msg))
+			spam, cr = d.Check(spamcheck.Request{Msg: msg})
+			assert.False(t, spam, "removed sample should not match, %+v", cr)
+
+			spam, cr = d.Check(spamcheck.Request{Msg: "lottery prize"})
+			assert.True(t, spam, "other samples should stay, %+v", cr)
+		})
+	}
+}
+
 func TestDetector_buildDocs(t *testing.T) {
 	d := &Detector{excludedTokens: map[string]struct{}{"the": {}, "and": {}}}
 
