@@ -16,7 +16,7 @@ require (
 	github.com/go-pkgz/fileutils v0.4.2
 	github.com/go-pkgz/lgr v0.13.0
 	github.com/go-pkgz/repeater v1.2.0
-	github.com/go-pkgz/rest v1.24.0
+	github.com/go-pkgz/rest v1.26.1
 	github.com/go-pkgz/routegroup v1.6.2
 	github.com/go-pkgz/testutils v0.6.1
 	github.com/hashicorp/go-multierror v1.1.1

@@ -285,9 +285,10 @@ github.com/go-pkgz/lgr
 ## explicit; go 1.20
 github.com/go-pkgz/repeater
 github.com/go-pkgz/repeater/strategy
-# github.com/go-pkgz/rest v1.24.0
+# github.com/go-pkgz/rest v1.26.1
 ## explicit; go 1.24.0
 github.com/go-pkgz/rest
+github.com/go-pkgz/rest/internal/requestid
 github.com/go-pkgz/rest/logger
 github.com/go-pkgz/rest/realip
 # github.com/go-pkgz/routegroup v1.6.2
