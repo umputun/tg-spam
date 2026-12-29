@@ -3676,6 +3676,49 @@ func TestDetector_CheckWithShortMessageRunsOnlyEligibleLLMs(t *testing.T) {
 	assert.NotContains(t, checkNames, "openai")
 }
 
+func TestDetector_ShortMessageWithoutTextSkipsLLMs(t *testing.T) {
+	tests := []struct {
+		name string
+		msg  string
+	}{
+		{name: "no text", msg: ""},
+		{name: "only invisible characters", msg: "\u200b\u200b"},
+		{name: "invisible characters and a space", msg: "\u200b \u200b"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d := NewDetector(Config{MaxAllowedEmoji: -1, FirstMessageOnly: true, MinMsgLen: 50, HistorySize: 5})
+			openAIMock := &mocks.OpenAIClientMock{
+				CreateChatCompletionFunc: func(context.Context, openai.ChatCompletionRequest) (openai.ChatCompletionResponse, error) {
+					return openai.ChatCompletionResponse{}, errors.New("unexpected openai request")
+				},
+			}
+			geminiMock := &mocks.GeminiClientMock{
+				GenerateContentFunc: func(context.Context, string, []*genai.Content,
+					*genai.GenerateContentConfig) (*genai.GenerateContentResponse, error) {
+					return nil, errors.New("unexpected gemini request")
+				},
+			}
+			jevMock := jevMockResponding(0.9)
+			jevCfg := jevTestConfig()
+			jevCfg.CheckShortMessages = true
+
+			d.WithOpenAIChecker(openAIMock, OpenAIConfig{CheckShortMessagesWithOpenAI: true})
+			d.WithGeminiChecker(geminiMock, GeminiConfig{CheckShortMessages: true})
+			require.NoError(t, d.WithJevChecker(jevMock, jevCfg))
+
+			spam, cr := d.Check(spamcheck.Request{Msg: tt.msg, UserID: "1", Meta: spamcheck.MetaData{Images: 1}})
+			assert.False(t, spam)
+			assert.Equal(t, []spamcheck.Response{{Name: "message length", Spam: false, Details: "too short"}}, cr)
+			assert.Empty(t, openAIMock.CreateChatCompletionCalls())
+			assert.Empty(t, geminiMock.GenerateContentCalls())
+			assert.Empty(t, jevMock.DoCalls())
+			assert.Empty(t, d.hamHistory.Last(1))
+		})
+	}
+}
+
 func BenchmarkTokenize(b *testing.B) {
 	d := &Detector{
 		excludedTokens: map[string]struct{}{"the": {}, "and": {}, "or": {}, "but": {}, "in": {}, "on": {}, "at": {}, "to": {}},
