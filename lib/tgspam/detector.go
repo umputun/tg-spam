@@ -357,13 +357,15 @@ func (d *Detector) Check(req spamcheck.Request) (spam bool, cr []spamcheck.Respo
 		// only return early if:
 		// 1. we already detected spam from simple checks above, OR
 		// 2. no LLM checker is configured for short messages, OR
-		// 3. LLM checkers are configured but LLMs won't run (FirstMessageOnly/FirstMessagesCount not set)
+		// 3. LLM checkers are configured but LLMs won't run (FirstMessageOnly/FirstMessagesCount not set), OR
+		// 4. no text is left after cleaning, so LLMs would get an empty request or judge the sender on history alone
 		openaiChecksShort := d.openaiChecker != nil && d.openaiChecker.params.CheckShortMessagesWithOpenAI
 		geminiChecksShort := d.geminiChecker != nil && d.geminiChecker.params.CheckShortMessages
 		jevChecksShort := d.jevChecker != nil && d.jevChecker.params.CheckShortMessages
 		llmEligible := d.FirstMessageOnly || d.FirstMessagesCount > 0
 		softSpam := isSpamDetected(cr)
-		if softSpam || !llmEligible || (!openaiChecksShort && !geminiChecksShort && !jevChecksShort) {
+		noText := strings.TrimSpace(cleanMsg) == ""
+		if softSpam || !llmEligible || noText || (!openaiChecksShort && !geminiChecksShort && !jevChecksShort) {
 			if softSpam {
 				if approval, ok := luaApprovalResponse(luaApprovers); ok {
 					return false, append(cr, approval)
