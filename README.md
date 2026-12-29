@@ -180,7 +180,7 @@ If the number of emojis in the message is greater than `--max-emoji=, [$MAX_EMOJ
 
 **Minimum message length**
 
-This is not a separate check, but rather a parameter to control the minimum message length. If the message length is less than `--min-msg-len=, [$MIN_MSG_LEN]` (default is 50), the message won't be checked for spam. Setting the min message length to 0 will effectively disable this check. When `--max-short-msg-count` is set, `--min-msg-len` must be 2 or more (see Short message flood detection). This check is needed to avoid false positives on short messages.
+This is not a separate check, but rather a parameter to control the minimum message length. A message shorter than `--min-msg-len=, [$MIN_MSG_LEN]` (default is 50) skips the similarity check and the classifier, and an LLM checks it only if the `check-short-messages` option of that LLM is on. The other checks still run, so a short message can still be marked as spam. Setting the min message length to 0 disables this limit. When `--max-short-msg-count` is set, `--min-msg-len` must be 2 or more (see Short message flood detection). The limit is needed to avoid false positives on short messages.
 
 **Note**: Messages shorter than `--min-msg-len` will not count towards user approval when `--first-messages-count` is configured. This prevents users from becoming approved by sending multiple short messages (like "hi", "ok", "yes") that bypass meaningful spam detection. Only messages that meet the minimum length requirement will increment the user's message count for approval purposes.
 
